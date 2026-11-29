@@ -679,12 +679,36 @@ namespace Onion.BussinesLogic.Services.Concrete
                 var explicitModules = Onion.Common.Authorization.ModuleCodes.FromClaimPreservingIds(user.AllowedModulesJson);
                 if (explicitModules.Count > 0)
                 {
-                    return explicitModules;
+                    var list = explicitModules.ToList();
+                    bool isPrivileged = user.IsSuperUser ||
+                        string.Equals(user.Role, "Admin", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(user.Role, "Owner", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(user.Role, "Dueño", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(user.Role, "Gerente", StringComparison.OrdinalIgnoreCase);
+
+                    bool hasOperational = list.Any(m => string.Equals(m, "sales", StringComparison.OrdinalIgnoreCase) ||
+                                                        string.Equals(m, "company", StringComparison.OrdinalIgnoreCase) ||
+                                                        string.Equals(m, "billing", StringComparison.OrdinalIgnoreCase) ||
+                                                        string.Equals(m, "inventory", StringComparison.OrdinalIgnoreCase) ||
+                                                        string.Equals(m, "customers", StringComparison.OrdinalIgnoreCase));
+
+                    if (isPrivileged || hasOperational)
+                    {
+                        if (!list.Contains("appointments", StringComparer.OrdinalIgnoreCase))
+                        {
+                            list.Add("appointments");
+                        }
+                    }
+
+                    return list;
                 }
             }
 
             if (user.IsSuperUser ||
-                string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase))
+                string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(user.Role, "Admin", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(user.Role, "Owner", StringComparison.OrdinalIgnoreCase))
             {
                 return new[] { "*" };
             }
