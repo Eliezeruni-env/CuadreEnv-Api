@@ -21,6 +21,13 @@ namespace Onion.BussinesLogic.Validators
             RuleForEach(x => x.Details).SetValidator(new SaleDetailDtoValidator());
             RuleFor(x => x.Total).GreaterThanOrEqualTo(0);
             RuleFor(x => x.PaidAmount).GreaterThanOrEqualTo(0);
+            RuleFor(x => x.DeliveryFee).GreaterThanOrEqualTo(0).WithMessage("El costo de envío no puede ser negativo.");
+            When(x => x.IsDelivery, () =>
+            {
+                RuleFor(x => x.DeliveryAddress)
+                    .NotEmpty().WithMessage("La dirección de envío es obligatoria cuando la venta es a domicilio.")
+                    .MaximumLength(500).WithMessage("La dirección de envío no puede exceder 500 caracteres.");
+            });
         }
     }
 }

@@ -416,6 +416,9 @@ try
         -- POS, Sales & Inventory Enhancements
         ALTER TABLE IF EXISTS ""Sales"" ADD COLUMN IF NOT EXISTS ""CreditNoteStatus"" text NULL;
         ALTER TABLE IF EXISTS ""Sales"" ADD COLUMN IF NOT EXISTS ""HasPartialCreditNote"" boolean NOT NULL DEFAULT false;
+        ALTER TABLE IF EXISTS ""Sales"" ADD COLUMN IF NOT EXISTS ""IsDelivery"" boolean NOT NULL DEFAULT false;
+        ALTER TABLE IF EXISTS ""Sales"" ADD COLUMN IF NOT EXISTS ""DeliveryAddress"" text NULL;
+        ALTER TABLE IF EXISTS ""Sales"" ADD COLUMN IF NOT EXISTS ""DeliveryFee"" numeric NOT NULL DEFAULT 0;
         ALTER TABLE IF EXISTS ""SaleDetails"" ADD COLUMN IF NOT EXISTS ""CreditedQuantity"" numeric NOT NULL DEFAULT 0;
         ALTER TABLE IF EXISTS ""SaleDetails"" ADD COLUMN IF NOT EXISTS ""OriginalQuantity"" numeric NOT NULL DEFAULT 0;
         ALTER TABLE IF EXISTS ""Customers"" ADD COLUMN IF NOT EXISTS ""Rnc"" text NULL;

@@ -238,6 +238,9 @@ namespace Onion.Controllers
                 PaymentType = dto.PaymentType,
                 PaymentMethod = dto.PaymentMethod,
                 Notes = dto.Notes,
+                IsDelivery = dto.IsDelivery,
+                DeliveryAddress = dto.IsDelivery ? dto.DeliveryAddress?.Trim() : null,
+                DeliveryFee = dto.IsDelivery ? Math.Max(0m, dto.DeliveryFee) : 0m,
                 OriginChannel = dto.OriginChannel,
                 VoucherType = dto.VoucherType,
                 TaxRate = dto.TaxRate,
@@ -333,6 +336,9 @@ namespace Onion.Controllers
                         TaxRate = request.TaxRate,
                         TaxWithheld = request.TaxWithheld,
                         LegalTip = request.LegalTip,
+                        IsDelivery = request.IsDelivery,
+                        DeliveryAddress = request.IsDelivery ? request.DeliveryAddress?.Trim() : null,
+                        DeliveryFee = request.IsDelivery ? Math.Max(0m, request.DeliveryFee) : 0m,
                         IdempotencyKey = key,
                         Details = request.Details.Select(d => new SaleDetail { ProductId = d.ProductId, Quantity = d.Quantity, UnitPrice = d.UnitPrice, WarehouseId = d.WarehouseId }).ToList()
                     };
@@ -406,7 +412,10 @@ namespace Onion.Controllers
         decimal? Discount = null,
         decimal? Itbis = null,
         decimal? Total = null,
-        string? Notes = null);
+        string? Notes = null,
+        bool? IsDelivery = null,
+        string? DeliveryAddress = null,
+        decimal? DeliveryFee = null);
 
     internal static class InvoiceEmailBuilder
     {
@@ -483,6 +492,33 @@ namespace Onion.Controllers
             var itbis = request.Itbis ?? (sale.Tax > 0 ? sale.Tax : (sale.Total * 0.18m));
             var total = request.Total ?? sale.Total;
             var discount = request.Discount ?? 0m;
+            var isDelivery = request.IsDelivery ?? sale.IsDelivery;
+            var deliveryAddress = !string.IsNullOrWhiteSpace(request.DeliveryAddress)
+                ? request.DeliveryAddress
+                : (sale.DeliveryAddress ?? string.Empty);
+            var deliveryFee = request.DeliveryFee ?? (isDelivery ? sale.DeliveryFee : 0m);
+            var showDelivery = isDelivery || deliveryFee > 0 || !string.IsNullOrWhiteSpace(deliveryAddress);
+
+            var deliverySectionHtml = showDelivery
+                ? $"""
+                <div style="padding: 8px 28px 8px 28px;">
+                  <div style="background-color: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px; padding: 12px 16px;">
+                    <div style="font-size: 11px; font-weight: 700; color: #1d4ed8; text-transform: uppercase; letter-spacing: 0.5px;">Detalles de Envío a Domicilio / Delivery</div>
+                    <div style="font-size: 13px; color: #0f172a; margin-top: 4px;"><strong>Dirección de entrega:</strong> {WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(deliveryAddress) ? "No especificada" : deliveryAddress)}</div>
+                    <div style="font-size: 13px; color: #1e40af; font-family: monospace; font-weight: 700; margin-top: 4px;">Costo de envío: RD$ {deliveryFee:N2}</div>
+                  </div>
+                </div>
+                """
+                : string.Empty;
+
+            var deliverySummaryRowHtml = showDelivery
+                ? $"""
+                            <tr>
+                              <td style="padding-bottom: 8px; color: #1d4ed8; font-weight: 600;">Envío / Delivery</td>
+                              <td style="text-align: right; font-family: monospace; color: #1d4ed8; font-weight: 600;">RD$ {deliveryFee:N2}</td>
+                            </tr>
+                """
+                : string.Empty;
 
             var rowsHtml = new StringBuilder();
             for (var i = 0; i < items.Count; i++)
@@ -557,6 +593,7 @@ namespace Onion.Controllers
                     <div style="font-size: 12px; color: #475569; font-family: monospace; margin-top: 2px;">RNC / Cédula: {WebUtility.HtmlEncode(custRnc)}</div>
                   </div>
                 </div>
+                {deliverySectionHtml}
 
                 <div style="padding: 16px 28px;">
                   <table style="width: 100%; border-collapse: collapse;">
@@ -606,6 +643,7 @@ namespace Onion.Controllers
                               <td style="padding-bottom: 8px;">ITBIS (18%)</td>
                               <td style="text-align: right; font-family: monospace; color: #64748b;">RD$ {itbis:N2}</td>
                             </tr>
+                            {deliverySummaryRowHtml}
                             <tr style="border-top: 2px solid #e2e8f0; font-size: 16px; font-weight: 800; color: #0f172a;">
                               <td style="padding-top: 8px;">Total</td>
                               <td style="text-align: right; font-family: monospace; color: #2563eb; padding-top: 8px;">RD$ {total:N2}</td>
@@ -677,6 +715,12 @@ namespace Onion.Controllers
             var itbis = request.Itbis ?? (sale.Tax > 0 ? sale.Tax : (sale.Total * 0.18m));
             var total = request.Total ?? sale.Total;
             var discount = request.Discount ?? 0m;
+            var isDelivery = request.IsDelivery ?? sale.IsDelivery;
+            var deliveryAddress = !string.IsNullOrWhiteSpace(request.DeliveryAddress)
+                ? request.DeliveryAddress
+                : (sale.DeliveryAddress ?? string.Empty);
+            var deliveryFee = request.DeliveryFee ?? (isDelivery ? sale.DeliveryFee : 0m);
+            var showDelivery = isDelivery || deliveryFee > 0 || !string.IsNullOrWhiteSpace(deliveryAddress);
 
             var lines = new List<string>
             {
@@ -688,10 +732,18 @@ namespace Onion.Controllers
                 $"FACTURA DE VENTA: {invoiceNumber}",
                 $"Fecha: {sale.Date:dd/MM/yyyy HH:mm}   Caja: {cashRegister}   Cajero: {cashier}",
                 $"Cliente: {custName}   (RNC/Ced: {custRnc})",
-                new string('-', 64),
-                string.Format("{0,-28} {1,5} {2,12} {3,12}", "DESCRIPCION", "CANT", "PRECIO", "TOTAL"),
-                new string('-', 64)
             };
+
+            if (showDelivery)
+            {
+                var safeAddr = string.IsNullOrWhiteSpace(deliveryAddress) ? "No especificada" : deliveryAddress;
+                lines.Add($"ENVIO A DOMICILIO: {safeAddr}");
+                lines.Add($"Costo de Envio / Delivery: RD$ {deliveryFee:N2}");
+            }
+
+            lines.Add(new string('-', 64));
+            lines.Add(string.Format("{0,-28} {1,5} {2,12} {3,12}", "DESCRIPCION", "CANT", "PRECIO", "TOTAL"));
+            lines.Add(new string('-', 64));
 
             foreach (var item in items)
             {
@@ -706,6 +758,10 @@ namespace Onion.Controllers
                 lines.Add(string.Format("{0,48} {1,14:N2}", "Descuento: RD$", discount));
             }
             lines.Add(string.Format("{0,48} {1,14:N2}", "ITBIS (18%): RD$", itbis));
+            if (showDelivery)
+            {
+                lines.Add(string.Format("{0,48} {1,14:N2}", "Envio / Delivery: RD$", deliveryFee));
+            }
             lines.Add(new string('=', 64));
             lines.Add(string.Format("{0,48} {1,14:N2}", "TOTAL A PAGAR: RD$", total));
             lines.Add(string.Format("{0,48} {1,14}", "Metodo de Pago:", paymentMethod));

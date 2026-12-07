@@ -285,7 +285,22 @@ namespace Onion.BussinesLogic.Services.Concrete
                 lineTaxTotal += d.Tax;
             }
 
-            var calcTotal = grossTotal - lineDiscountTotal + lineTaxTotal;
+            if (sale.IsDelivery)
+            {
+                sale.DeliveryAddress = sale.DeliveryAddress?.Trim();
+                if (string.IsNullOrWhiteSpace(sale.DeliveryAddress))
+                    throw new CustomException(new Onion.Common.Models.Error { Code = "INVALID_DELIVERY_ADDRESS", Message = "La dirección de envío es obligatoria cuando la venta es a domicilio.", Language = "ES" });
+                if (sale.DeliveryFee < 0)
+                    throw new CustomException(new Onion.Common.Models.Error { Code = "INVALID_DELIVERY_FEE", Message = "El costo de envío no puede ser negativo.", Language = "ES" });
+            }
+            else
+            {
+                sale.DeliveryAddress = null;
+                sale.DeliveryFee = 0m;
+            }
+
+            var deliveryFee = sale.IsDelivery ? sale.DeliveryFee : 0m;
+            var calcTotal = grossTotal - lineDiscountTotal + lineTaxTotal + deliveryFee;
             if (sale.Total <= 0 || sale.Total < calcTotal)
                 sale.Total = calcTotal;
             sale.SubTotal = grossTotal;

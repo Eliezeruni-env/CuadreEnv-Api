@@ -32,6 +32,9 @@ namespace Onion.BussinesLogic.Dtos
         public decimal LegalTip { get; set; }
         public DateTime? DueDate { get; set; }
         public string? Notes { get; set; }
+        public bool IsDelivery { get; set; }
+        public string? DeliveryAddress { get; set; }
+        public decimal DeliveryFee { get; set; }
         public string? FiscalRnc { get; set; }
         public string? FiscalBusinessName { get; set; }
         public PaymentRequestDto? Payment { get; set; }

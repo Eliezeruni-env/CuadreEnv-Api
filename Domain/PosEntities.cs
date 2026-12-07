@@ -125,6 +125,10 @@ namespace Onion.Domain
         public string? FiscalRnc { get; set; }
         public string? FiscalBusinessName { get; set; }
         public string? Notes { get; set; }
+        // Home Delivery / Envío a Domicilio
+        public bool IsDelivery { get; set; }
+        public string? DeliveryAddress { get; set; }
+        public decimal DeliveryFee { get; set; }
         [System.ComponentModel.DataAnnotations.Schema.NotMapped]
         public string FiscalStatus { get; set; } = "Processing";
         [System.ComponentModel.DataAnnotations.Schema.NotMapped]
