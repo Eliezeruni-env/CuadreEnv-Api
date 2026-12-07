@@ -16,6 +16,7 @@ namespace Onion.Controllers
 {
     [Route("[controller]")]
     [Route("sales")]
+    [Route("billing")]
     [ApiController]
     [AuthorizeModule("SALES")]
     public class SaleController : ControllerBase
@@ -54,24 +55,27 @@ namespace Onion.Controllers
             {
                 if (originChannel.HasValue || startDate.HasValue || endDate.HasValue || customerId.HasValue)
                 {
-                    var filtered = await _service.GetFilteredAsync(
+                    var filtered = (await _service.GetFilteredAsync(
                         originChannel,
                         startDate,
                         endDate,
                         customerId,
                         pageNumber ?? 1,
                         pageSize ?? 10,
-                        HttpContext.RequestAborted);
+                        HttpContext.RequestAborted)).ToList();
+                    await EnrichSalesAsync(filtered);
                     return Ok(filtered);
                 }
 
                 if (pageNumber.HasValue)
                 {
                     var paged = await _service.GetPagedAsync(pageNumber.Value, pageSize ?? 10);
+                    await EnrichSalesAsync(paged.Items);
                     return Ok(paged);
                 }
 
-                var items = await _service.GetAllAsync();
+                var items = (await _service.GetAllAsync()).ToList();
+                await EnrichSalesAsync(items);
                 return Ok(items);
             }
             catch (System.Exception ex)
@@ -87,7 +91,97 @@ namespace Onion.Controllers
         {
             var item = await _service.GetByIdAsync(id);
             if (item == null) return NotFound();
+            await EnrichSalesAsync(new[] { item });
             return Ok(item);
+        }
+
+        private async Task EnrichSalesAsync(IEnumerable<Sale> sales)
+        {
+            if (_dbContext == null) return;
+            var list = sales.Where(s => s != null).ToList();
+            if (list.Count == 0) return;
+
+            try
+            {
+                var customerIds = list
+                    .Where(s => s.CustomerId.HasValue && s.CustomerId.Value > 0)
+                    .Select(s => s.CustomerId!.Value)
+                    .Distinct()
+                    .ToList();
+
+                var customerMap = new Dictionary<int, (string Name, string? Rnc)>();
+                if (customerIds.Count > 0)
+                {
+                    var customers = await _dbContext.Customers
+                        .AsNoTracking()
+                        .Where(c => customerIds.Contains(c.Id))
+                        .Select(c => new { c.Id, c.Name, c.Rnc, c.Identification })
+                        .ToListAsync();
+                    foreach (var c in customers)
+                    {
+                        var rnc = !string.IsNullOrWhiteSpace(c.Rnc) ? c.Rnc : c.Identification;
+                        customerMap[c.Id] = (c.Name ?? $"Cliente #{c.Id}", rnc);
+                    }
+                }
+
+                var productIds = list
+                    .Where(s => s.Details != null)
+                    .SelectMany(s => s.Details)
+                    .Where(d => d.ProductId > 0)
+                    .Select(d => d.ProductId)
+                    .Distinct()
+                    .ToList();
+
+                var productMap = new Dictionary<int, (string Name, string Code)>();
+                if (productIds.Count > 0)
+                {
+                    var products = await _dbContext.Products
+                        .AsNoTracking()
+                        .Where(p => productIds.Contains(p.Id))
+                        .Select(p => new { p.Id, p.Description, p.ShortDescription, p.Barcode, p.Reference })
+                        .ToListAsync();
+                    foreach (var p in products)
+                    {
+                        var pName = !string.IsNullOrWhiteSpace(p.Description)
+                            ? p.Description
+                            : (!string.IsNullOrWhiteSpace(p.ShortDescription) ? p.ShortDescription : $"Producto #{p.Id}");
+                        var pCode = !string.IsNullOrWhiteSpace(p.Barcode)
+                            ? p.Barcode
+                            : (!string.IsNullOrWhiteSpace(p.Reference) ? p.Reference : $"PROD-{p.Id}");
+                        productMap[p.Id] = (pName, pCode);
+                    }
+                }
+
+                foreach (var s in list)
+                {
+                    if (s.CustomerId.HasValue && customerMap.TryGetValue(s.CustomerId.Value, out var cust))
+                    {
+                        s.CustomerName ??= cust.Name;
+                        s.CustomerRnc ??= !string.IsNullOrWhiteSpace(s.FiscalRnc) ? s.FiscalRnc : cust.Rnc;
+                    }
+                    else
+                    {
+                        s.CustomerName ??= !string.IsNullOrWhiteSpace(s.FiscalBusinessName) ? s.FiscalBusinessName : "Consumidor Final";
+                        s.CustomerRnc ??= s.FiscalRnc;
+                    }
+
+                    if (s.Details != null)
+                    {
+                        foreach (var d in s.Details)
+                        {
+                            if (productMap.TryGetValue(d.ProductId, out var prod))
+                            {
+                                d.ProductName ??= prod.Name;
+                                d.ProductCode ??= prod.Code;
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Non-fatal: could not enrich sales with customer/product metadata.");
+            }
         }
 
         [HttpPost("{id}/send-email")]
@@ -288,6 +382,7 @@ namespace Onion.Controllers
             }
 
             var created = await _service.CreateAsync(sale, paymentLines);
+            await EnrichSalesAsync(new[] { created });
             var response = Onion.Common.Models.ApiResponse<object>.Ok(created, "Sale created successfully.");
             var responseJson = JsonSerializer.Serialize(response);
             if (_dbContext != null)

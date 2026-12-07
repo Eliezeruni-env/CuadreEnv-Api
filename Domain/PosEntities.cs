@@ -130,6 +130,10 @@ namespace Onion.Domain
         public string? DeliveryAddress { get; set; }
         public decimal DeliveryFee { get; set; }
         [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+        public string? CustomerName { get; set; }
+        [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+        public string? CustomerRnc { get; set; }
+        [System.ComponentModel.DataAnnotations.Schema.NotMapped]
         public string FiscalStatus { get; set; } = "Processing";
         [System.ComponentModel.DataAnnotations.Schema.NotMapped]
         public string? FiscalMessage { get; set; }
@@ -157,6 +161,10 @@ namespace Onion.Domain
         public decimal GrossMargin { get; set; }
         // Optional warehouse where the product will be taken from
         public int? WarehouseId { get; set; }
+        [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+        public string? ProductName { get; set; }
+        [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+        public string? ProductCode { get; set; }
     }
 
     public class Payment : BaseEntity

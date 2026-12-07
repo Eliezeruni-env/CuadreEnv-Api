@@ -127,7 +127,21 @@ namespace Onion.BussinesLogic.Services.Concrete
                 sale.VoucherType = Onion.Domain.Invoices.VoucherType.B02;
 
             if (sale.VoucherType == Onion.Domain.Invoices.VoucherType.B01 && string.IsNullOrWhiteSpace(sale.FiscalRnc))
-                throw new CustomException(new Onion.Common.Models.Error { Code = "FISCAL_RNC_REQUIRED", Message = "Fiscal RNC is required for B01 invoices.", Language = "ES" });
+            {
+                if (sale.CustomerId.HasValue && sale.CustomerId.Value > 0)
+                {
+                    var cust = await _uow.Customers.GetByIdAsync(sale.CustomerId.Value);
+                    var resolvedRnc = !string.IsNullOrWhiteSpace(cust?.Rnc) ? cust!.Rnc : cust?.Identification;
+                    if (!string.IsNullOrWhiteSpace(resolvedRnc))
+                    {
+                        sale.FiscalRnc = resolvedRnc.Trim();
+                        if (string.IsNullOrWhiteSpace(sale.FiscalBusinessName))
+                            sale.FiscalBusinessName = cust?.Name;
+                    }
+                }
+                if (string.IsNullOrWhiteSpace(sale.FiscalRnc))
+                    throw new CustomException(new Onion.Common.Models.Error { Code = "FISCAL_RNC_REQUIRED", Message = "Fiscal RNC is required for B01 invoices.", Language = "ES" });
+            }
 
             // Auto-resolve or validate CashSession and CashRegister
             Onion.Domain.Finance.CashSession? session = null;
@@ -210,9 +224,7 @@ namespace Onion.BussinesLogic.Services.Concrete
             if (sale.Details == null || sale.Details.Count == 0)
                 throw new CustomException(new Onion.Common.Models.Error { Code = "NO_ITEMS", Message = "Sale must have at least one item", Language = "ES" });
 
-            var isPosSale = sale.OriginChannel == SaleOriginChannel.POS_PRESENCIAL
-                         || sale.CashSessionId.HasValue
-                         || sale.CashRegisterId.HasValue;
+            var isPosSale = sale.OriginChannel == SaleOriginChannel.POS_PRESENCIAL;
 
             if (sale.CashRegisterId.HasValue)
             {
