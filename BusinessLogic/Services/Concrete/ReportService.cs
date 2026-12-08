@@ -17,12 +17,36 @@ namespace Onion.BussinesLogic.Services.Concrete
             _uow = uow;
         }
 
+        private static DateTime NormalizeFromUtc(DateTime value)
+        {
+            if (value.Kind == DateTimeKind.Utc) return value;
+            if (value.TimeOfDay == TimeSpan.Zero) return DateTime.SpecifyKind(value.Date, DateTimeKind.Utc);
+            return value.Kind == DateTimeKind.Local ? value.ToUniversalTime() : DateTime.SpecifyKind(value, DateTimeKind.Utc);
+        }
+
+        private static DateTime NormalizeToExclusiveUtc(DateTime value)
+        {
+            // Date-only bounds include the full Dominican Republic calendar day (UTC-4 -> +4h next day UTC)
+            if (value.TimeOfDay == TimeSpan.Zero)
+                return DateTime.SpecifyKind(value.Date.AddDays(1).AddHours(4), DateTimeKind.Utc);
+            var utc = value.Kind == DateTimeKind.Local ? value.ToUniversalTime() : DateTime.SpecifyKind(value, DateTimeKind.Utc);
+            return utc.AddTicks(1);
+        }
+
         public async Task<object> GetSalesByPeriodAsync(DateTime? from, DateTime? to, string period)
         {
             var q = _uow.Sales.Query().AsNoTracking()
                 .Where(s => !s.IsDeleted && s.Status != Onion.Domain.SaleStatus.CANCELLED && s.Status != Onion.Domain.SaleStatus.CREDITED);
-            if (from.HasValue) q = q.Where(s => s.Date >= from.Value);
-            if (to.HasValue) q = q.Where(s => s.Date <= to.Value);
+            if (from.HasValue)
+            {
+                var fromUtc = NormalizeFromUtc(from.Value);
+                q = q.Where(s => s.Date >= fromUtc);
+            }
+            if (to.HasValue)
+            {
+                var toUtc = NormalizeToExclusiveUtc(to.Value);
+                q = q.Where(s => s.Date < toUtc);
+            }
 
             var normalizedPeriod = period?.ToLowerInvariant();
             if (normalizedPeriod == "month")
@@ -90,8 +114,16 @@ namespace Onion.BussinesLogic.Services.Concrete
         {
             var salesQuery = _uow.Sales.Query().AsNoTracking()
                 .Where(s => !s.IsDeleted && s.Status != Onion.Domain.SaleStatus.CANCELLED && s.Status != Onion.Domain.SaleStatus.CREDITED);
-            if (from.HasValue) salesQuery = salesQuery.Where(s => s.Date >= from.Value);
-            if (to.HasValue) salesQuery = salesQuery.Where(s => s.Date <= to.Value);
+            if (from.HasValue)
+            {
+                var fromUtc = NormalizeFromUtc(from.Value);
+                salesQuery = salesQuery.Where(s => s.Date >= fromUtc);
+            }
+            if (to.HasValue)
+            {
+                var toUtc = NormalizeToExclusiveUtc(to.Value);
+                salesQuery = salesQuery.Where(s => s.Date < toUtc);
+            }
 
             var details = salesQuery.SelectMany(s => s.Details.Select(d => new
             {
@@ -133,8 +165,16 @@ namespace Onion.BussinesLogic.Services.Concrete
         {
             var q = _uow.Sales.Query().AsNoTracking()
                 .Where(s => !s.IsDeleted && s.Status != Onion.Domain.SaleStatus.CANCELLED && s.Status != Onion.Domain.SaleStatus.CREDITED);
-            if (from.HasValue) q = q.Where(s => s.Date >= from.Value);
-            if (to.HasValue) q = q.Where(s => s.Date <= to.Value);
+            if (from.HasValue)
+            {
+                var fromUtc = NormalizeFromUtc(from.Value);
+                q = q.Where(s => s.Date >= fromUtc);
+            }
+            if (to.HasValue)
+            {
+                var toUtc = NormalizeToExclusiveUtc(to.Value);
+                q = q.Where(s => s.Date < toUtc);
+            }
             var grouped = await q.Where(s => s.CustomerId.HasValue)
                 .GroupBy(s => s.CustomerId)
                 .Select(g => new { CustomerId = g.Key, Total = g.Sum(x => x.Total), Count = g.Count() })
@@ -148,8 +188,16 @@ namespace Onion.BussinesLogic.Services.Concrete
         {
             var q = _uow.AccountReceivables.Query().AsNoTracking()
                 .Where(a => a.Active && !a.IsDeleted && a.Status != Onion.Domain.Finance.ReceivableStatus.Paid && a.TotalAmount > a.PaidAmount);
-            if (from.HasValue) q = q.Where(a => a.CreationDate >= from.Value);
-            if (to.HasValue) q = q.Where(a => a.CreationDate <= to.Value);
+            if (from.HasValue)
+            {
+                var fromUtc = NormalizeFromUtc(from.Value);
+                q = q.Where(a => a.CreationDate >= fromUtc);
+            }
+            if (to.HasValue)
+            {
+                var toUtc = NormalizeToExclusiveUtc(to.Value);
+                q = q.Where(a => a.CreationDate < toUtc);
+            }
 
             var now = DateTime.UtcNow;
             var totalPending = decimal.Round(await q.SumAsync(a => (decimal?)(a.TotalAmount - a.PaidAmount)) ?? 0m, 2);

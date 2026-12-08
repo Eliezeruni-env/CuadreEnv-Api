@@ -54,8 +54,27 @@ namespace Onion.BussinesLogic.Services.Concrete
                 .Include(x => x.Details)
                 .AsNoTracking();
             if (originChannel.HasValue) query = query.Where(x => x.OriginChannel == originChannel.Value);
-            if (startDate.HasValue) query = query.Where(x => x.Date >= startDate.Value);
-            if (endDate.HasValue) query = query.Where(x => x.Date < endDate.Value.Date.AddDays(1));
+            if (startDate.HasValue)
+            {
+                var fromUtc = startDate.Value.Kind == DateTimeKind.Utc
+                    ? startDate.Value
+                    : startDate.Value.TimeOfDay == TimeSpan.Zero
+                        ? DateTime.SpecifyKind(startDate.Value.Date, DateTimeKind.Utc)
+                        : startDate.Value.Kind == DateTimeKind.Local
+                            ? startDate.Value.ToUniversalTime()
+                            : DateTime.SpecifyKind(startDate.Value, DateTimeKind.Utc);
+                query = query.Where(x => x.Date >= fromUtc);
+            }
+            if (endDate.HasValue)
+            {
+                // Include full Dominican Republic day (UTC-4 -> up to 04:00 UTC next day) when date-only is supplied
+                var toExclusiveUtc = endDate.Value.TimeOfDay == TimeSpan.Zero
+                    ? DateTime.SpecifyKind(endDate.Value.Date.AddDays(1).AddHours(4), DateTimeKind.Utc)
+                    : endDate.Value.Kind == DateTimeKind.Local
+                        ? endDate.Value.ToUniversalTime()
+                        : DateTime.SpecifyKind(endDate.Value, DateTimeKind.Utc);
+                query = query.Where(x => x.Date < toExclusiveUtc);
+            }
             if (customerId.HasValue) query = query.Where(x => x.CustomerId == customerId.Value);
             return await query
                 .OrderByDescending(x => x.Date)

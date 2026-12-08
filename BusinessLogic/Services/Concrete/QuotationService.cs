@@ -119,15 +119,26 @@ namespace Onion.BussinesLogic.Services.Concrete
                     (q.Observations != null && q.Observations.ToLower().Contains(s)));
             }
 
-            // Date filter
+            // Date filter (UTC-safe for PostgreSQL timestamptz, inclusive of full RD UTC-4 day)
             if (startDate.HasValue)
             {
-                query = query.Where(q => q.IssueDate >= startDate.Value.ToUniversalTime());
+                var startUtc = startDate.Value.Kind == DateTimeKind.Utc
+                    ? startDate.Value
+                    : startDate.Value.TimeOfDay == TimeSpan.Zero
+                        ? DateTime.SpecifyKind(startDate.Value.Date, DateTimeKind.Utc)
+                        : startDate.Value.Kind == DateTimeKind.Local
+                            ? startDate.Value.ToUniversalTime()
+                            : DateTime.SpecifyKind(startDate.Value, DateTimeKind.Utc);
+                query = query.Where(q => q.IssueDate >= startUtc);
             }
             if (endDate.HasValue)
             {
-                var endUtc = endDate.Value.Date.AddDays(1).AddTicks(-1).ToUniversalTime();
-                query = query.Where(q => q.IssueDate <= endUtc);
+                var endExclusiveUtc = endDate.Value.TimeOfDay == TimeSpan.Zero
+                    ? DateTime.SpecifyKind(endDate.Value.Date.AddDays(1).AddHours(4), DateTimeKind.Utc)
+                    : endDate.Value.Kind == DateTimeKind.Local
+                        ? endDate.Value.ToUniversalTime().AddTicks(1)
+                        : DateTime.SpecifyKind(endDate.Value, DateTimeKind.Utc).AddTicks(1);
+                query = query.Where(q => q.IssueDate < endExclusiveUtc);
             }
 
             var totalItems = await query.CountAsync(cancellationToken);
@@ -172,8 +183,18 @@ namespace Onion.BussinesLogic.Services.Concrete
             var count = await _db.Quotations.CountAsync(q => q.CompanyId == companyId, cancellationToken);
             var quotationNumber = $"COT-{(count + 1):D5}";
 
-            var issueDate = dto.IssueDate ?? DateTime.UtcNow;
-            var validUntil = dto.ValidUntil ?? issueDate.AddDays(15);
+            var issueDateRaw = dto.IssueDate ?? DateTime.UtcNow;
+            var issueDateUtc = issueDateRaw.Kind == DateTimeKind.Utc
+                ? issueDateRaw
+                : issueDateRaw.Kind == DateTimeKind.Local
+                    ? issueDateRaw.ToUniversalTime()
+                    : DateTime.SpecifyKind(issueDateRaw, DateTimeKind.Utc);
+            var validUntilRaw = dto.ValidUntil ?? issueDateUtc.AddDays(15);
+            var validUntilUtc = validUntilRaw.Kind == DateTimeKind.Utc
+                ? validUntilRaw
+                : validUntilRaw.Kind == DateTimeKind.Local
+                    ? validUntilRaw.ToUniversalTime()
+                    : DateTime.SpecifyKind(validUntilRaw, DateTimeKind.Utc);
 
             var quotation = new Quotation
             {
@@ -183,8 +204,8 @@ namespace Onion.BussinesLogic.Services.Concrete
                 CustomerName = dto.CustomerName,
                 CustomerEmail = dto.CustomerEmail,
                 CustomerPhone = dto.CustomerPhone,
-                IssueDate = issueDate.ToUniversalTime(),
-                ValidUntil = validUntil.ToUniversalTime(),
+                IssueDate = issueDateUtc,
+                ValidUntil = validUntilUtc,
                 PaymentTerms = string.IsNullOrWhiteSpace(dto.PaymentTerms) ? "Contado" : dto.PaymentTerms,
                 Salesperson = dto.Salesperson,
                 SellerId = dto.SellerId,

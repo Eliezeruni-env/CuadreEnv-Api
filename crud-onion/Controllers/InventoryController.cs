@@ -65,6 +65,8 @@ namespace Onion.Controllers
         }
 
         [HttpGet("/Stock/warehouse/{warehouseId:int}")]
+        [HttpGet("/v1/Stock/warehouse/{warehouseId:int}")]
+        [HttpGet("stock/warehouse/{warehouseId:int}")]
         public async Task<IActionResult> GetWarehouseStock(int warehouseId)
         {
             return Ok(await _warehouseService.GetWarehouseStockAsync(warehouseId));

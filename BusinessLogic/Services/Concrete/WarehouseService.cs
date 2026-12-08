@@ -34,8 +34,18 @@ namespace Onion.BussinesLogic.Services.Concrete
             var q = list.AsQueryable();
             if (productId.HasValue) q = q.Where(m => m.ProductId == productId.Value);
             if (warehouseId.HasValue) q = q.Where(m => m.WarehouseId == warehouseId.Value);
-            if (from.HasValue) q = q.Where(m => m.OccurredAt >= from.Value);
-            if (to.HasValue) q = q.Where(m => m.OccurredAt <= to.Value);
+            if (from.HasValue)
+            {
+                var fromUtc = from.Value.Kind == DateTimeKind.Local ? from.Value.ToUniversalTime() : DateTime.SpecifyKind(from.Value, DateTimeKind.Utc);
+                q = q.Where(m => m.OccurredAt >= fromUtc);
+            }
+            if (to.HasValue)
+            {
+                var toUtc = to.Value.TimeOfDay == TimeSpan.Zero
+                    ? DateTime.SpecifyKind(to.Value.Date.AddDays(1).AddHours(4), DateTimeKind.Utc)
+                    : to.Value.Kind == DateTimeKind.Local ? to.Value.ToUniversalTime() : DateTime.SpecifyKind(to.Value, DateTimeKind.Utc);
+                q = q.Where(m => m.OccurredAt <= toUtc);
+            }
             if (!string.IsNullOrWhiteSpace(type)) q = q.Where(m => m.Type.ToString().Equals(type, StringComparison.OrdinalIgnoreCase));
             return q.ToList();
         }
@@ -70,10 +80,16 @@ namespace Onion.BussinesLogic.Services.Concrete
             var q = list.AsQueryable().Where(m => m.Active && !m.IsDeleted && m.Quantity > 0 && m.ProductId > 0);
             if (productId.HasValue) q = q.Where(m => m.ProductId == productId.Value);
             if (warehouseId.HasValue) q = q.Where(m => (m.FromWarehouseId == warehouseId.Value) || (m.ToWarehouseId == warehouseId.Value));
-            if (from.HasValue) q = q.Where(m => m.CreationDate >= from.Value);
+            if (from.HasValue)
+            {
+                var fromUtc = from.Value.Kind == DateTimeKind.Local ? from.Value.ToUniversalTime() : DateTime.SpecifyKind(from.Value, DateTimeKind.Utc);
+                q = q.Where(m => m.CreationDate >= fromUtc);
+            }
             if (to.HasValue)
             {
-                var toDate = to.Value.TimeOfDay == TimeSpan.Zero ? to.Value.Date.AddDays(1).AddTicks(-1) : to.Value;
+                var toDate = to.Value.TimeOfDay == TimeSpan.Zero
+                    ? DateTime.SpecifyKind(to.Value.Date.AddDays(1).AddHours(4), DateTimeKind.Utc)
+                    : to.Value.Kind == DateTimeKind.Local ? to.Value.ToUniversalTime() : DateTime.SpecifyKind(to.Value, DateTimeKind.Utc);
                 q = q.Where(m => m.CreationDate <= toDate);
             }
             if (!string.IsNullOrWhiteSpace(type)) q = q.Where(m => m.Type.ToString().Equals(type, StringComparison.OrdinalIgnoreCase));
@@ -89,10 +105,16 @@ namespace Onion.BussinesLogic.Services.Concrete
             var q = list.AsQueryable().Where(m => m.Active && !m.IsDeleted && m.Quantity > 0 && m.ProductId > 0);
             if (productId.HasValue) q = q.Where(m => m.ProductId == productId.Value);
             if (warehouseId.HasValue) q = q.Where(m => (m.FromWarehouseId == warehouseId.Value) || (m.ToWarehouseId == warehouseId.Value));
-            if (from.HasValue) q = q.Where(m => m.CreationDate >= from.Value);
+            if (from.HasValue)
+            {
+                var fromUtc = from.Value.Kind == DateTimeKind.Local ? from.Value.ToUniversalTime() : DateTime.SpecifyKind(from.Value, DateTimeKind.Utc);
+                q = q.Where(m => m.CreationDate >= fromUtc);
+            }
             if (to.HasValue)
             {
-                var toDate = to.Value.TimeOfDay == TimeSpan.Zero ? to.Value.Date.AddDays(1).AddTicks(-1) : to.Value;
+                var toDate = to.Value.TimeOfDay == TimeSpan.Zero
+                    ? DateTime.SpecifyKind(to.Value.Date.AddDays(1).AddHours(4), DateTimeKind.Utc)
+                    : to.Value.Kind == DateTimeKind.Local ? to.Value.ToUniversalTime() : DateTime.SpecifyKind(to.Value, DateTimeKind.Utc);
                 q = q.Where(m => m.CreationDate <= toDate);
             }
             if (!string.IsNullOrWhiteSpace(type)) q = q.Where(m => m.Type.ToString().Equals(type, StringComparison.OrdinalIgnoreCase));
@@ -204,8 +226,18 @@ namespace Onion.BussinesLogic.Services.Concrete
             var q = list.AsQueryable();
             if (productId.HasValue) q = q.Where(m => m.ProductId == productId.Value);
             if (warehouseId.HasValue) q = q.Where(m => m.WarehouseId == warehouseId.Value);
-            if (from.HasValue) q = q.Where(m => m.OccurredAt >= from.Value);
-            if (to.HasValue) q = q.Where(m => m.OccurredAt <= to.Value);
+            if (from.HasValue)
+            {
+                var fromUtc = from.Value.Kind == DateTimeKind.Local ? from.Value.ToUniversalTime() : DateTime.SpecifyKind(from.Value, DateTimeKind.Utc);
+                q = q.Where(m => m.OccurredAt >= fromUtc);
+            }
+            if (to.HasValue)
+            {
+                var toUtc = to.Value.TimeOfDay == TimeSpan.Zero
+                    ? DateTime.SpecifyKind(to.Value.Date.AddDays(1).AddHours(4), DateTimeKind.Utc)
+                    : to.Value.Kind == DateTimeKind.Local ? to.Value.ToUniversalTime() : DateTime.SpecifyKind(to.Value, DateTimeKind.Utc);
+                q = q.Where(m => m.OccurredAt <= toUtc);
+            }
             if (!string.IsNullOrWhiteSpace(type)) q = q.Where(m => m.Type.ToString().Equals(type, StringComparison.OrdinalIgnoreCase));
 
             var pn = Math.Max(1, pageNumber);
