@@ -6,10 +6,13 @@ namespace Onion.BussinesLogic.Dtos
     public class CreditNoteDto
     {
         public int Id { get; set; }
+        public int? SaleId { get; set; }
         public string Number { get; set; } = string.Empty;
+        public string? InvoiceNumber { get; set; }
         public DateTime Date { get; set; }
         public int CompanyId { get; set; }
         public int CustomerId { get; set; }
+        public string? CustomerName { get; set; }
         public decimal TotalAmount { get; set; }
         public string? Reason { get; set; }
         public bool ReturnToStock { get; set; }
@@ -20,6 +23,7 @@ namespace Onion.BussinesLogic.Dtos
     {
         public int Id { get; set; }
         public int ProductId { get; set; }
+        public string? ProductName { get; set; }
         public decimal Quantity { get; set; }
         public decimal UnitPrice { get; set; }
         public decimal LineTotal { get; set; }

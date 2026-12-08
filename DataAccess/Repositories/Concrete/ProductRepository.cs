@@ -251,6 +251,15 @@ namespace Onion.DataAccess.Repositories.Concrete
                 query = query.Where(p => EF.Property<int>(p, "CompanyId") == companyId);
             }
 
+            if (!_context.Database.IsRelational())
+            {
+                var prod = await query.FirstOrDefaultAsync();
+                if (prod == null) return false;
+                prod.Stock -= quantity;
+                await _context.SaveChangesAsync();
+                return true;
+            }
+
             var affected = await query
                 .ExecuteUpdateAsync(s => s.SetProperty(p => p.Stock, p => p.Stock - quantity));
 

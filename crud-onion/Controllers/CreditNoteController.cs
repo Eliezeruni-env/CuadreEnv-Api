@@ -28,6 +28,23 @@ namespace Onion.Controllers
             return _currentUser.CompanyId.Value;
         }
 
+        [HttpGet]
+        public async Task<IActionResult> GetAll()
+        {
+            var companyId = GetCurrentCompanyId();
+            var list = await _svc.GetAllAsync(companyId);
+            return Ok(Onion.Common.Models.ApiResponse<object>.Ok(list));
+        }
+
+        [HttpGet("{id:int}")]
+        public async Task<IActionResult> GetById(int id)
+        {
+            var companyId = GetCurrentCompanyId();
+            var item = await _svc.GetByIdAsync(companyId, id);
+            if (item == null) return NotFound(Onion.Common.Models.ApiResponse<object>.Fail("Nota de crédito no encontrada."));
+            return Ok(Onion.Common.Models.ApiResponse<CreditNoteDto>.Ok(item));
+        }
+
         [HttpPost]
         public async Task<IActionResult> Create([FromBody] CreateCreditNoteRequest request)
         {

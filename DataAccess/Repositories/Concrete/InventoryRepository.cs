@@ -53,6 +53,15 @@ namespace Onion.DataAccess.Repositories.Concrete
                 query = query.Where(i => i.CompanyId == companyId);
             }
 
+            if (!_context.Database.IsRelational())
+            {
+                var inv = await query.FirstOrDefaultAsync();
+                if (inv == null) return false;
+                inv.Quantity -= quantity;
+                await _context.SaveChangesAsync();
+                return true;
+            }
+
             var affected = await query
                 .ExecuteUpdateAsync(s => s.SetProperty(i => i.Quantity, i => i.Quantity - quantity));
 

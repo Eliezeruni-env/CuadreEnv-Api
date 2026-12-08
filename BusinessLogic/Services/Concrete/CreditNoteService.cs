@@ -29,6 +29,74 @@ namespace Onion.BussinesLogic.Services.Concrete
             _membershipValidator = membershipValidator;
         }
 
+        public async Task<IReadOnlyList<CreditNoteDto>> GetAllAsync(int companyId)
+        {
+            var notes = await _db.CreditNotes.AsNoTracking()
+                .Include(x => x.Details)
+                .Where(x => x.CompanyId == companyId && !x.IsDeleted)
+                .OrderByDescending(x => x.Date)
+                .ThenByDescending(x => x.Id)
+                .ToListAsync();
+
+            return await MapNotesAsync(companyId, notes);
+        }
+
+        public async Task<CreditNoteDto?> GetByIdAsync(int companyId, int id)
+        {
+            var note = await _db.CreditNotes.AsNoTracking()
+                .Include(x => x.Details)
+                .FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId && !x.IsDeleted);
+
+            if (note is null) return null;
+            var mapped = await MapNotesAsync(companyId, new[] { note });
+            return mapped.FirstOrDefault();
+        }
+
+        private async Task<IReadOnlyList<CreditNoteDto>> MapNotesAsync(int companyId, IReadOnlyCollection<CreditNote> notes)
+        {
+            if (notes.Count == 0) return Array.Empty<CreditNoteDto>();
+
+            var customerIds = notes.Select(n => n.CustomerId).Where(id => id > 0).Distinct().ToList();
+            var saleIds = notes.Where(n => n.SaleId.HasValue && n.SaleId.Value > 0).Select(n => n.SaleId!.Value).Distinct().ToList();
+            var productIds = notes.SelectMany(n => n.Details).Select(d => d.ProductId).Where(id => id > 0).Distinct().ToList();
+
+            var customers = customerIds.Count > 0
+                ? await _db.Customers.AsNoTracking().Where(c => c.CompanyId == companyId && customerIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, c => c.Name)
+                : new Dictionary<int, string>();
+            var sales = saleIds.Count > 0
+                ? await _db.Sales.AsNoTracking().Where(s => s.CompanyId == companyId && saleIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, s => s.InvoiceFolio)
+                : new Dictionary<int, string>();
+            var products = productIds.Count > 0
+                ? await _db.Products.AsNoTracking().Where(p => p.CompanyId == companyId && productIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.Description)
+                : new Dictionary<int, string>();
+
+            return notes.Select(note => new CreditNoteDto
+            {
+                Id = note.Id,
+                SaleId = note.SaleId,
+                Number = note.Number,
+                InvoiceNumber = note.SaleId.HasValue && sales.TryGetValue(note.SaleId.Value, out var folio) && !string.IsNullOrWhiteSpace(folio)
+                    ? folio
+                    : (note.SaleId.HasValue ? $"FAC-{note.SaleId.Value:D6}" : null),
+                Date = note.Date,
+                CompanyId = note.CompanyId,
+                CustomerId = note.CustomerId,
+                CustomerName = customers.TryGetValue(note.CustomerId, out var cName) ? cName : null,
+                TotalAmount = decimal.Round(note.TotalAmount, 2),
+                Reason = note.Reason,
+                ReturnToStock = note.ReturnToStock,
+                Details = note.Details.Select(d => new CreditNoteDetailDto
+                {
+                    Id = d.Id,
+                    ProductId = d.ProductId,
+                    ProductName = products.TryGetValue(d.ProductId, out var pName) ? pName : $"Producto #{d.ProductId}",
+                    Quantity = d.Quantity,
+                    UnitPrice = d.UnitPrice,
+                    LineTotal = decimal.Round(d.LineTotal, 2)
+                }).ToList()
+            }).ToList();
+        }
+
         public async Task<CreditNoteDto> CreateAsync(int companyId, CreateCreditNoteRequest request)
         {
             if (_currentUserService.UserId is not > 0 ||

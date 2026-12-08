@@ -38,88 +38,40 @@ namespace Onion.Controllers
             [FromQuery] string? search = null,
             CancellationToken ct = default)
         {
-            try
-            {
-                var records = await _service.GetRecordsAsync(bank, status, fromDate, toDate, search, ct);
-                return Ok(new { success = true, data = records });
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error fetching bank reconciliation records");
-                return StatusCode(500, new { success = false, message = "Error al obtener las transferencias bancarias.", detail = ex.Message });
-            }
+            var records = await _service.GetRecordsAsync(bank, status, fromDate, toDate, search, ct);
+            return Ok(new { success = true, data = records });
         }
 
         // GET /api/BankReconciliation/stats
         [HttpGet("stats")]
         public async Task<IActionResult> GetStats(CancellationToken ct = default)
         {
-            try
-            {
-                var stats = await _service.GetStatsAsync(ct);
-                return Ok(new { success = true, data = stats });
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error fetching bank reconciliation stats");
-                return StatusCode(500, new { success = false, message = "Error al calcular estadísticas de conciliación.", detail = ex.Message });
-            }
+            var stats = await _service.GetStatsAsync(ct);
+            return Ok(new { success = true, data = stats });
         }
 
         // POST /api/BankReconciliation/{id}/reconcile
         [HttpPost("{id:int}/reconcile")]
         public async Task<IActionResult> Reconcile(int id, [FromBody] ReconcileTransferRequest request, CancellationToken ct = default)
         {
-            try
-            {
-                var reconciled = await _service.ReconcileAsync(id, request, ct);
-                return Ok(new { success = true, data = reconciled, message = "Transferencia conciliada exitosamente." });
-            }
-            catch (KeyNotFoundException ex)
-            {
-                return NotFound(new { success = false, message = ex.Message });
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error reconciling transfer {Id}", id);
-                return StatusCode(500, new { success = false, message = "Error al conciliar la transferencia.", detail = ex.Message });
-            }
+            var reconciled = await _service.ReconcileAsync(id, request, ct);
+            return Ok(new { success = true, data = reconciled, message = "Transferencia conciliada exitosamente." });
         }
 
         // POST /api/BankReconciliation/{id}/discrepancy
         [HttpPost("{id:int}/discrepancy")]
         public async Task<IActionResult> MarkDiscrepancy(int id, [FromBody] MarkDiscrepancyRequest request, CancellationToken ct = default)
         {
-            try
-            {
-                var discrepant = await _service.MarkDiscrepancyAsync(id, request, ct);
-                return Ok(new { success = true, data = discrepant, message = "Discrepancia registrada correctamente." });
-            }
-            catch (KeyNotFoundException ex)
-            {
-                return NotFound(new { success = false, message = ex.Message });
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error marking discrepancy on transfer {Id}", id);
-                return StatusCode(500, new { success = false, message = "Error al registrar discrepancia.", detail = ex.Message });
-            }
+            var discrepant = await _service.MarkDiscrepancyAsync(id, request, ct);
+            return Ok(new { success = true, data = discrepant, message = "Discrepancia registrada correctamente." });
         }
 
         // POST /api/BankReconciliation/import-statement
         [HttpPost("import-statement")]
         public async Task<IActionResult> ImportStatement([FromBody] ImportStatementRequest request, CancellationToken ct = default)
         {
-            try
-            {
-                var matchedCount = await _service.ImportStatementAsync(request, ct);
-                return Ok(new { success = true, matchedCount, message = $"Se procesaron y cotejaron {matchedCount} transacciones del extracto." });
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error importing bank statement");
-                return StatusCode(500, new { success = false, message = "Error al importar el extracto bancario.", detail = ex.Message });
-            }
+            var matchedCount = await _service.ImportStatementAsync(request, ct);
+            return Ok(new { success = true, matchedCount, message = $"Se procesaron y cotejaron {matchedCount} transacciones del extracto." });
         }
     }
 }

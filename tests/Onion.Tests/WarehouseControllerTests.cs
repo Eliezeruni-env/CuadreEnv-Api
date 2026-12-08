@@ -46,6 +46,8 @@ namespace Onion.Tests
                 RequestedCompanyId = companyId;
                 return Task.FromResult<System.Collections.Generic.IEnumerable<WarehouseDto>>(new[] { new WarehouseDto(1, "W1", companyId) });
             }
+            public Task<WarehouseDto?> GetByIdAsync(int id, int companyId) => Task.FromResult<WarehouseDto?>(new WarehouseDto(id, "W1", companyId));
+            public Task<WarehouseDto> UpdateWarehouseAsync(int id, CreateWarehouseDto dto, int companyId) => Task.FromResult(new WarehouseDto(id, dto.Name, companyId, dto.Code ?? "WH-1"));
             public Task<System.Collections.Generic.IEnumerable<ProductDto>> GetLowStockAsync() => Task.FromResult<System.Collections.Generic.IEnumerable<ProductDto>>(new ProductDto[0]);
             public Task<System.Collections.Generic.IEnumerable<MovementDto>> GetMovementHistoryAsync(int? productId = null, int? warehouseId = null, System.DateTime? from = null, System.DateTime? to = null, string? type = null) => Task.FromResult<System.Collections.Generic.IEnumerable<MovementDto>>(new MovementDto[0]);
             public Task<System.Collections.Generic.IEnumerable<Onion.Domain.Inventory.InventoryMovement>> GetInventoryMovementsAsync(int? productId = null, int? warehouseId = null, System.DateTime? from = null, System.DateTime? to = null, string? type = null) => Task.FromResult<System.Collections.Generic.IEnumerable<Onion.Domain.Inventory.InventoryMovement>>(new Onion.Domain.Inventory.InventoryMovement[0]);

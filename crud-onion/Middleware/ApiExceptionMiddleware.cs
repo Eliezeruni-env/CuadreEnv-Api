@@ -53,6 +53,11 @@ namespace Onion.Controllers.Middleware
                 await WriteBusinessErrorAsync(context, StatusCodes.Status400BadRequest, "INVALID_REQUEST", ex.Message);
                 return;
             }
+            catch (KeyNotFoundException ex)
+            {
+                await WriteBusinessErrorAsync(context, StatusCodes.Status404NotFound, "NOT_FOUND", ex.Message);
+                return;
+            }
             catch (InvalidOperationException ex)
             {
                 await WriteBusinessErrorAsync(context, StatusCodes.Status422UnprocessableEntity, "BUSINESS_RULE_VIOLATION", ex.Message);
