@@ -26,6 +26,15 @@ namespace Onion.Controllers
             return Ok(movements);
         }
 
+        [HttpGet("{id:int}")]
+        public async Task<IActionResult> GetById(int id)
+        {
+            var movements = await _warehouseService.GetMovementHistoryAsync(type: "Inbound");
+            var found = movements.FirstOrDefault(m => m.Id == id);
+            if (found == null) return NotFound();
+            return Ok(new { success = true, data = found });
+        }
+
         [HttpPost]
         public async Task<IActionResult> Create([FromBody] MovementRequestDto dto)
         {
@@ -58,6 +67,15 @@ namespace Onion.Controllers
             return Ok(movements);
         }
 
+        [HttpGet("{id:int}")]
+        public async Task<IActionResult> GetById(int id)
+        {
+            var movements = await _warehouseService.GetMovementHistoryAsync(type: "Outbound");
+            var found = movements.FirstOrDefault(m => m.Id == id);
+            if (found == null) return NotFound();
+            return Ok(new { success = true, data = found });
+        }
+
         [HttpPost]
         public async Task<IActionResult> Create([FromBody] MovementRequestDto dto)
         {
@@ -88,6 +106,15 @@ namespace Onion.Controllers
         {
             var movements = await _warehouseService.GetMovementHistoryAsync(productId, warehouseId, type: "Transfer");
             return Ok(movements);
+        }
+
+        [HttpGet("{id:int}")]
+        public async Task<IActionResult> GetById(int id)
+        {
+            var movements = await _warehouseService.GetMovementHistoryAsync(type: "Transfer");
+            var found = movements.FirstOrDefault(m => m.Id == id);
+            if (found == null) return NotFound();
+            return Ok(new { success = true, data = found });
         }
 
         [HttpPost]

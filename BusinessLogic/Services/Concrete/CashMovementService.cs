@@ -47,15 +47,44 @@ namespace Onion.BussinesLogic.Services.Concrete
                 throw new ArgumentException("Cash movement amount must be greater than zero.", nameof(movement));
             movement.Reason = movement.Reason.Trim();
             movement.RecordedAt = DateTime.UtcNow;
-            if (!movement.CashSessionId.HasValue)
-                throw new InvalidOperationException("An open cash session is required.");
 
             await using var transaction = await _uow.BeginTransactionAsync();
             try
             {
-                var session = await _db.CashSessions.SingleOrDefaultAsync(x => x.Id == movement.CashSessionId.Value && x.CashRegisterId == movement.CashRegisterId);
-                if (session is null) throw new InvalidOperationException("Cash session was not found.");
-                if (session.Status != CashSessionStatus.Open) throw new InvalidOperationException("A closed session cannot receive movements.");
+                CashSession? session = null;
+                if (movement.CashSessionId.HasValue && movement.CashSessionId.Value > 0)
+                {
+                    session = await _db.CashSessions
+                        .Where(x => x.Id == movement.CashSessionId.Value && x.Status == CashSessionStatus.Open &&
+                                    (movement.CompanyId <= 0 || x.CompanyId == movement.CompanyId))
+                        .FirstOrDefaultAsync();
+                }
+
+                if (session is null && movement.CashRegisterId > 0)
+                {
+                    session = await _db.CashSessions
+                        .Where(x => x.CashRegisterId == movement.CashRegisterId && x.Status == CashSessionStatus.Open &&
+                                    (movement.CompanyId <= 0 || x.CompanyId == movement.CompanyId))
+                        .OrderByDescending(x => x.OpenedAt)
+                        .FirstOrDefaultAsync();
+                }
+
+                if (session is null && movement.CompanyId > 0)
+                {
+                    session = await _db.CashSessions
+                        .Where(x => x.CompanyId == movement.CompanyId && x.Status == CashSessionStatus.Open)
+                        .OrderByDescending(x => x.OpenedAt)
+                        .FirstOrDefaultAsync();
+                }
+
+                if (session is null)
+                    throw new InvalidOperationException("No hay una sesión de caja abierta para registrar este movimiento.");
+
+                movement.CashSessionId = session.Id;
+                movement.CashRegisterId = session.CashRegisterId;
+                if (movement.CompanyId <= 0)
+                    movement.CompanyId = session.CompanyId;
+
                 if (movement.Type is not (CashMovementType.CashIn or CashMovementType.CashOut))
                     throw new ArgumentException("Manual movements must be cash in or cash out.", nameof(movement.Type));
                 session.ApplyMovement(movement.Type, movement.Amount);

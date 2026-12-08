@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Onion.DataAccess.Models;
 using Onion.DataAccess.Repositories.Abstract;
 using Onion.Common.Models.Pagination;

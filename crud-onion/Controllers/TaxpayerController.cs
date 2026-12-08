@@ -28,6 +28,7 @@ public sealed class TaxpayerController : ControllerBase
     }
 
     [HttpPut]
+    [HttpPost]
     public async Task<ActionResult<ApiResponse<TaxpayerDto>>> Upsert([FromBody] Taxpayer taxpayer, CancellationToken cancellationToken)
         => Ok(ApiResponse<TaxpayerDto>.Ok(await _service.UpsertAsync(taxpayer, cancellationToken)));
 }

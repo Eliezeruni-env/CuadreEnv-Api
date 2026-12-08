@@ -236,8 +236,12 @@ namespace Onion.Controllers
             await using var transaction = await _uow.BeginTransactionAsync();
             await _service.PayInstallmentAsync(installmentId, req.Amount);
 
-            // Optionally record CashMovement if method is cash
-            if (req.Method != null && req.Method.Equals("CASH", StringComparison.OrdinalIgnoreCase) && req.Amount > 0)
+            // Optionally record CashMovement if method is cash (supports both Method and PaymentMethod, and ES/EN labels)
+            var rawInstallmentMethod = !string.IsNullOrWhiteSpace(req.Method) ? req.Method : req.PaymentMethod;
+            var isCashInstallment = !string.IsNullOrWhiteSpace(rawInstallmentMethod) &&
+                (rawInstallmentMethod.Equals("CASH", StringComparison.OrdinalIgnoreCase) ||
+                 rawInstallmentMethod.Contains("EFECTIVO", StringComparison.OrdinalIgnoreCase));
+            if (isCashInstallment && req.Amount > 0)
             {
                 int? cashRegisterId = req.CashRegisterId;
                 CashSession? session = null;
@@ -327,19 +331,20 @@ namespace Onion.Controllers
 
             await using var transaction = await _uow.BeginTransactionAsync();
 
+            var rawPayMethod = !string.IsNullOrWhiteSpace(req.Method) ? req.Method : req.PaymentMethod;
             // Register payment record if there is an associated sale
             if (ar.SaleId.HasValue)
             {
                 var method = Onion.Domain.PaymentMethod.OTHER;
-                if (!string.IsNullOrWhiteSpace(req.Method))
+                if (!string.IsNullOrWhiteSpace(rawPayMethod))
                 {
-                    if (Enum.TryParse<Onion.Domain.PaymentMethod>(req.Method, true, out var parsedMethod))
+                    if (Enum.TryParse<Onion.Domain.PaymentMethod>(rawPayMethod, true, out var parsedMethod))
                         method = parsedMethod;
-                    else if (req.Method.Contains("CASH", StringComparison.OrdinalIgnoreCase) || req.Method.Contains("Efectivo", StringComparison.OrdinalIgnoreCase))
+                    else if (rawPayMethod.Contains("CASH", StringComparison.OrdinalIgnoreCase) || rawPayMethod.Contains("Efectivo", StringComparison.OrdinalIgnoreCase))
                         method = Onion.Domain.PaymentMethod.CASH;
-                    else if (req.Method.Contains("TRANS", StringComparison.OrdinalIgnoreCase))
+                    else if (rawPayMethod.Contains("TRANS", StringComparison.OrdinalIgnoreCase))
                         method = Onion.Domain.PaymentMethod.TRANSFER;
-                    else if (req.Method.Contains("CARD", StringComparison.OrdinalIgnoreCase) || req.Method.Contains("Tarj", StringComparison.OrdinalIgnoreCase))
+                    else if (rawPayMethod.Contains("CARD", StringComparison.OrdinalIgnoreCase) || rawPayMethod.Contains("Tarj", StringComparison.OrdinalIgnoreCase))
                         method = Onion.Domain.PaymentMethod.CARD;
                 }
 
@@ -358,7 +363,10 @@ namespace Onion.Controllers
             await _service.RegisterPaymentAsync(ar.Id, req.Amount);
 
             // Record cash movement for cash payments only when a valid open session exists.
-            if (req.Method != null && req.Method.Equals("CASH", StringComparison.OrdinalIgnoreCase))
+            var isCashReceivablePay = !string.IsNullOrWhiteSpace(rawPayMethod) &&
+                (rawPayMethod.Equals("CASH", StringComparison.OrdinalIgnoreCase) ||
+                 rawPayMethod.Contains("EFECTIVO", StringComparison.OrdinalIgnoreCase));
+            if (isCashReceivablePay)
             {
                 int? cashRegisterId = req.CashRegisterId;
                 CashSession? session = null;
@@ -408,6 +416,33 @@ namespace Onion.Controllers
             await transaction.CommitAsync();
             return NoContent();
         }
+
+        [HttpPost("{id:int}/reopen")]
+        public async Task<IActionResult> Reopen(int id, [FromBody] ReopenReceivableRequest? req)
+        {
+            var ar = await _uow.AccountReceivables.GetByIdAsync(id);
+            if (ar == null)
+            {
+                int? targetSaleId = id;
+                ar = (await _uow.AccountReceivables.FindAsync(a => a.SaleId == targetSaleId)).FirstOrDefault();
+            }
+            if (ar == null) return NotFound(ApiResponse<object>.Fail("Cuenta por cobrar no encontrada."));
+
+            ar.Status = ReceivableStatus.Open;
+            ar.SettledDate = null;
+            ar.ModifiedBy = _currentUser.UserId?.ToString() ?? "System";
+            await _uow.SaveChangesAsync();
+
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                id = ar.Id,
+                status = ar.Status.ToString(),
+                pendingAmount = ar.Balance,
+                reason = req?.Reason
+            }, "Cuenta por cobrar reactivada correctamente."));
+        }
+
+        public record ReopenReceivableRequest(string? Reason = null);
 
         private int ResolveCompanyId(int requestedCompanyId)
         {

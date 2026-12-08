@@ -162,6 +162,32 @@ namespace Onion.BussinesLogic.Services.Concrete
                 .ToListAsync();
         }
 
+        public async Task<WarehouseDto?> GetByIdAsync(int id, int companyId)
+        {
+            var w = await _uow.Warehouses.Query()
+                .Where(x => x.Id == id && x.CompanyId == companyId)
+                .Select(x => new WarehouseDto(x.Id, x.Name, x.CompanyId, x.Code))
+                .FirstOrDefaultAsync();
+            return w;
+        }
+
+        public async Task<WarehouseDto> UpdateWarehouseAsync(int id, CreateWarehouseDto dto, int companyId)
+        {
+            if (id <= 0)
+                throw new Onion.Common.Exceptions.CustomException(new Onion.Common.Models.Error { Code = "INVALID_ID", Message = "ID de almacén inválido.", Language = "ES" });
+            var existing = await _uow.Warehouses.GetByIdAsync(id);
+            if (existing == null || existing.CompanyId != companyId)
+                throw new Onion.Common.Exceptions.CustomException(new Onion.Common.Models.Error { Code = "NOT_FOUND", Message = "Almacén no encontrado.", Language = "ES" });
+
+            if (!string.IsNullOrWhiteSpace(dto.Name))
+                existing.Name = dto.Name.Trim();
+            if (!string.IsNullOrWhiteSpace(dto.Code))
+                existing.Code = dto.Code.Trim();
+
+            await _uow.SaveChangesAsync();
+            return new WarehouseDto(existing.Id, existing.Name, existing.CompanyId, existing.Code);
+        }
+
         public async Task<Onion.Common.Models.Pagination.PagedList<WarehouseDto>> GetPagedAsync(int pageNumber, int pageSize, int companyId)
         {
             var pn = Math.Max(1, pageNumber);
@@ -259,8 +285,29 @@ namespace Onion.BussinesLogic.Services.Concrete
             var effectiveWarehouseId = wh.Id;
 
             var inv = await _uow.Inventories.GetByProductAndWarehouseAsync(req.ProductId, effectiveWarehouseId);
+            var product = await _uow.Products.GetByIdAsync(req.ProductId);
+
+            // Auto-sync warehouse inventory from catalog master product.Stock if lagging
+            if (product != null && product.Stock >= req.Quantity)
+            {
+                if (inv == null)
+                {
+                    await _uow.Inventories.TryIncreaseStockAsync(req.ProductId, effectiveWarehouseId, effectiveCompanyId, product.Stock, "System Auto-Sync");
+                    inv = await _uow.Inventories.GetByProductAndWarehouseAsync(req.ProductId, effectiveWarehouseId);
+                }
+                else if (inv.Quantity < req.Quantity)
+                {
+                    var syncDelta = product.Stock - inv.Quantity;
+                    if (syncDelta > 0)
+                    {
+                        await _uow.Inventories.TryIncreaseStockAsync(req.ProductId, effectiveWarehouseId, effectiveCompanyId, syncDelta, "System Catalog Sync");
+                        inv = await _uow.Inventories.GetByProductAndWarehouseAsync(req.ProductId, effectiveWarehouseId);
+                    }
+                }
+            }
+
             if (inv is null || inv.Quantity < req.Quantity)
-                throw new Onion.Common.Exceptions.CustomException(new Onion.Common.Models.Error { Code = "INSUFFICIENT_STOCK", Message = "Insufficient stock in the selected warehouse.", Language = "EN" });
+                throw new Onion.Common.Exceptions.CustomException(new Onion.Common.Models.Error { Code = "INSUFFICIENT_STOCK", Message = "Stock insuficiente en el almacén seleccionado.", Language = "ES" });
             if (inv != null)
             {
                 inv.Quantity = Math.Max(0, inv.Quantity - req.Quantity);
@@ -269,7 +316,6 @@ namespace Onion.BussinesLogic.Services.Concrete
             }
 
             // Sync product master stock
-            var product = await _uow.Products.GetByIdAsync(req.ProductId);
             if (product != null)
             {
                 product.Stock = Math.Max(0, product.Stock - req.Quantity);

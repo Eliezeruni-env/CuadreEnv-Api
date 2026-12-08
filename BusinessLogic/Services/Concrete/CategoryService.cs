@@ -39,6 +39,25 @@ namespace Onion.BusinessLogic.Services.Concrete
             entity.CompanyId = _currentUserService?.CompanyId ?? 0;
             await _uow.Categories.AddAsync(entity);
             await _uow.SaveChangesAsync();
+            entityDto.Id = entity.Id;
+            _memoryCache.Remove(GetCacheKey());
+        }
+
+        public async Task UpdateAsync(CategoryDto entityDto)
+        {
+            if (entityDto == null || entityDto.Id <= 0)
+                throw new CustomException(new Onion.Common.Models.Error { Code = "INVALID_ID", Message = "ID de categoría inválido.", Language = "ES" });
+
+            var existing = await _uow.Categories.GetByIdAsync(entityDto.Id);
+            if (existing == null)
+                throw new CustomException(new Onion.Common.Models.Error { Code = "NOT_FOUND", Message = "Categoría no encontrada.", Language = "ES" });
+
+            existing.Description = string.IsNullOrWhiteSpace(entityDto.Description)
+                ? existing.Description
+                : entityDto.Description.Trim();
+            existing.ModifiedBy = _currentUserService?.UserId?.ToString() ?? "System";
+
+            await _uow.SaveChangesAsync();
             _memoryCache.Remove(GetCacheKey());
         }
 

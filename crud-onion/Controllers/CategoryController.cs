@@ -42,6 +42,24 @@ namespace Onion.Controllers
             return Created(string.Empty, Onion.Common.Models.ApiResponse<object>.Ok(categoryDto, "Category created"));
         }
 
+        [HttpPut]
+        public async Task<IActionResult> Put([FromBody] CategoryDto categoryDto)
+        {
+            _logger.LogInformation("Update Category {Id}", categoryDto?.Id);
+            await _categoryService.UpdateAsync(categoryDto!);
+            return Ok(Onion.Common.Models.ApiResponse<object>.Ok(categoryDto, "Category updated"));
+        }
+
+        [HttpPut("{id:int}")]
+        public async Task<IActionResult> PutById(int id, [FromBody] CategoryDto categoryDto)
+        {
+            if (categoryDto == null) return BadRequest(Onion.Common.Models.ApiResponse<object>.Fail("Body required"));
+            categoryDto.Id = id;
+            _logger.LogInformation("Update Category {Id}", id);
+            await _categoryService.UpdateAsync(categoryDto);
+            return Ok(Onion.Common.Models.ApiResponse<object>.Ok(categoryDto, "Category updated"));
+        }
+
         [HttpDelete("{id:int}")]
         public async Task<IActionResult> Delete(int id)
         {

@@ -13,6 +13,7 @@ namespace Onion.Controllers
     [Authorize]
     [Route("api/[controller]")]
     [Route("quotation")]
+    [Route("quotations")]
     [ApiController]
     public class QuotationController : ControllerBase
     {

@@ -42,6 +42,46 @@ namespace Onion.Controllers
             return CreatedAtAction(nameof(GetAll), new { id = created.Id }, Onion.Common.Models.ApiResponse<Onion.BussinesLogic.Dtos.WarehouseDto>.Ok(created, "Warehouse created"));
         }
 
+        [HttpGet("{id:int}")]
+        [AuthorizeAnyModule("inventory", "sales", "cashregister", "receivables", "purchases")]
+        public async Task<IActionResult> GetById(int id)
+        {
+            if (!_auth.TryGetCompanyId(User, out var companyId))
+                return BadRequest(Onion.Common.Models.ApiResponse<string>.Fail("CompanyId claim missing or invalid"));
+
+            var item = await _warehouseService.GetByIdAsync(id, companyId);
+            if (item == null)
+                return NotFound(Onion.Common.Models.ApiResponse<string>.Fail("Almacén no encontrado"));
+
+            return Ok(Onion.Common.Models.ApiResponse<WarehouseDto>.Ok(item));
+        }
+
+        [HttpPut("{id:int}")]
+        [AuthorizeModule("inventory")]
+        public async Task<IActionResult> UpdateById(int id, [FromBody] CreateWarehouseDto dto)
+        {
+            if (!_auth.TryGetCompanyId(User, out var companyId))
+                return BadRequest(Onion.Common.Models.ApiResponse<string>.Fail("CompanyId claim missing or invalid"));
+
+            var updated = await _warehouseService.UpdateWarehouseAsync(id, dto, companyId);
+            return Ok(Onion.Common.Models.ApiResponse<WarehouseDto>.Ok(updated, "Almacén actualizado"));
+        }
+
+        [HttpPut]
+        [AuthorizeModule("inventory")]
+        public async Task<IActionResult> Update([FromBody] UpdateWarehousePayload dto)
+        {
+            if (dto == null || dto.Id <= 0)
+                return BadRequest(Onion.Common.Models.ApiResponse<string>.Fail("ID de almacén inválido"));
+            if (!_auth.TryGetCompanyId(User, out var companyId))
+                return BadRequest(Onion.Common.Models.ApiResponse<string>.Fail("CompanyId claim missing or invalid"));
+
+            var updated = await _warehouseService.UpdateWarehouseAsync(dto.Id, new CreateWarehouseDto(dto.Name ?? string.Empty, dto.Code), companyId);
+            return Ok(Onion.Common.Models.ApiResponse<WarehouseDto>.Ok(updated, "Almacén actualizado"));
+        }
+
+        public sealed record UpdateWarehousePayload(int Id, string? Name, string? Code = null);
+
         [HttpGet]
         [AuthorizeAnyModule("inventory", "sales", "cashregister", "receivables", "purchases")]
         public async Task<IActionResult> GetAll([FromQuery] int? pageNumber = null, [FromQuery] int? pageSize = null)
