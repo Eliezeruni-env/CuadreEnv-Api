@@ -137,10 +137,19 @@ namespace Onion.BussinesLogic.Services.Concrete
                     return new CashRegisterCloseResult(existing.InitialAmount, request.ActualAmount, 0m, "EXACT", true, false);
                 }
 
-                var movements = await _db.CashMovements
-                    .Where(m => m.CashRegisterId == id)
-                    .SumAsync(m => (decimal?)m.Amount) ?? 0m;
-                var expected = existing.InitialAmount + movements;
+                var registerMovements = await _db.CashMovements.AsNoTracking()
+                    .Where(m => !m.IsDeleted && m.CashRegisterId == id)
+                    .ToListAsync();
+                var inflows = registerMovements
+                    .Where(m => m.Type is Onion.Domain.Finance.CashMovementType.CashIn
+                        or Onion.Domain.Finance.CashMovementType.Sale
+                        or Onion.Domain.Finance.CashMovementType.ReceivablePayment)
+                    .Sum(m => m.Amount);
+                var outflows = registerMovements
+                    .Where(m => m.Type is Onion.Domain.Finance.CashMovementType.CashOut
+                        or Onion.Domain.Finance.CashMovementType.Refund)
+                    .Sum(m => m.Amount);
+                var expected = decimal.Round(Math.Max(0m, existing.InitialAmount + inflows - outflows), 2);
                 var discrepancy = Onion.Domain.Finance.CashDiscrepancy.Calculate(expected, request.ActualAmount);
                 existing.Close(discrepancy, userId, request.BreakdownJson ?? "{}", DateTime.UtcNow);
 

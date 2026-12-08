@@ -110,17 +110,26 @@ public sealed class CashSessionService : ICashSessionService
 
         var payments = await _db.Payments.AsNoTracking()
             .Where(x => x.CompanyId == companyId && x.CashSessionId == session.Id && x.SaleId.HasValue)
+            .Join(
+                _db.Sales.AsNoTracking().Where(s => !s.IsDeleted && s.Status != SaleStatus.CANCELLED),
+                p => p.SaleId!.Value,
+                s => s.Id,
+                (p, _) => p)
             .ToListAsync(cancellationToken);
         var movements = await _db.CashMovements.AsNoTracking()
-            .Where(x => x.CompanyId == companyId && x.CashSessionId == session.Id && x.Type == CashMovementType.CashOut)
+            .Where(x => !x.IsDeleted && x.CompanyId == companyId && x.CashSessionId == session.Id &&
+                        (x.Type == CashMovementType.CashOut || x.Type == CashMovementType.Refund))
             .SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m;
+        var expectedCash = await CalculateExpectedCashAsync(session, cancellationToken);
 
         return ToDto(session) with
         {
-            TotalCashSales = payments.Where(x => x.PaymentMethod == PaymentMethod.CASH).Sum(x => x.Amount),
-            TotalCardSales = payments.Where(x => x.PaymentMethod == PaymentMethod.CARD).Sum(x => x.Amount),
-            TotalTransferSales = payments.Where(x => x.PaymentMethod == PaymentMethod.TRANSFER).Sum(x => x.Amount),
-            TotalCashWithdrawals = movements
+            ExpectedCash = expectedCash,
+            ExpectedAmount = expectedCash,
+            TotalCashSales = decimal.Round(payments.Where(x => x.PaymentMethod == PaymentMethod.CASH).Sum(x => x.Amount), 2),
+            TotalCardSales = decimal.Round(payments.Where(x => x.PaymentMethod == PaymentMethod.CARD).Sum(x => x.Amount), 2),
+            TotalTransferSales = decimal.Round(payments.Where(x => x.PaymentMethod == PaymentMethod.TRANSFER).Sum(x => x.Amount), 2),
+            TotalCashWithdrawals = decimal.Round(movements, 2)
         };
     }
 

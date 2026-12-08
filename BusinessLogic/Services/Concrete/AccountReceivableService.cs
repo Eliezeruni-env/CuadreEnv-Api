@@ -172,11 +172,49 @@ namespace Onion.BussinesLogic.Services.Concrete
             if (amount <= 0) throw new CustomException(new Onion.Common.Models.Error { Code = "INVALID_AMOUNT", Message = "Amount must be greater than zero", Language = "EN" });
             if (amount > ins.Balance) throw new CustomException(new Onion.Common.Models.Error { Code = "PAYMENT_EXCEEDS_BALANCE", Message = "Payment cannot exceed the installment balance", Language = "EN" });
 
-            ins.PaidAmount += amount;
+            ins.PaidAmount = decimal.Round(ins.PaidAmount + amount, 2);
             if (ins.PaidAmount >= ins.Amount) ins.Status = Onion.Domain.Finance.InstallmentStatus.Paid;
             else ins.Status = Onion.Domain.Finance.InstallmentStatus.Partial;
 
             _uow.Installments.Update(ins);
+
+            // Synchronize parent AccountReceivable and linked Sale so balances stay consistent
+            var plan = await _uow.PaymentPlans.GetByIdAsync(ins.PaymentPlanId);
+            if (plan != null)
+            {
+                var ar = await _uow.AccountReceivables.GetByIdAsync(plan.AccountReceivableId);
+                if (ar != null)
+                {
+                    ar.PaidAmount = decimal.Round(Math.Min(ar.TotalAmount, ar.PaidAmount + amount), 2);
+                    if (ar.PaidAmount >= ar.TotalAmount)
+                    {
+                        ar.Status = ReceivableStatus.Paid;
+                        ar.SettledDate = DateTime.UtcNow;
+                    }
+                    else
+                    {
+                        ar.Status = ReceivableStatus.Open;
+                        ar.SettledDate = null;
+                    }
+                    _uow.AccountReceivables.Update(ar);
+
+                    if (ar.SaleId.HasValue)
+                    {
+                        var sale = await _uow.Sales.GetByIdAsync(ar.SaleId.Value);
+                        if (sale != null)
+                        {
+                            sale.PaidAmount = decimal.Round(Math.Min(ar.PaidAmount, sale.Total), 2);
+                            sale.Status = sale.PaidAmount >= sale.Total
+                                ? Onion.Domain.SaleStatus.PAID
+                                : sale.PaidAmount > 0m
+                                    ? Onion.Domain.SaleStatus.PARTIAL
+                                    : Onion.Domain.SaleStatus.PENDING;
+                            _uow.Sales.Update(sale);
+                        }
+                    }
+                }
+            }
+
             await _uow.SaveChangesAsync();
         }
     }

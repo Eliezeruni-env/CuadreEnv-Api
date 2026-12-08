@@ -316,10 +316,11 @@ namespace Onion.BussinesLogic.Services.Concrete
                 // The client cannot choose the sale price. Product.Price is the amount
                 // charged to the customer; Product.Cost is only used for margin analysis.
                 d.UnitPrice = product.Price;
-                d.GrossMargin = (d.UnitPrice - product.Cost) * d.Quantity;
+                d.OriginalQuantity = d.Quantity;
+                d.GrossMargin = decimal.Round((d.UnitPrice - product.Cost) * d.Quantity, 2);
                 if (d.Quantity <= 0) throw new CustomException(new Onion.Common.Models.Error { Code = "INVALID_QTY", Message = "Quantity must be greater than zero", Language = "ES" });
                 if (d.UnitPrice <= 0) throw new CustomException(new Onion.Common.Models.Error { Code = "INVALID_PRICE", Message = "UnitPrice must be greater than zero", Language = "ES" });
-                var lineGross = d.Quantity * d.UnitPrice;
+                var lineGross = decimal.Round(d.Quantity * d.UnitPrice, 2);
                 if (d.Discount < 0 || d.Discount > lineGross)
                     throw new CustomException(new Onion.Common.Models.Error { Code = "INVALID_DISCOUNT", Message = "Line discount must be between zero and the line total.", Language = "ES" });
                 if (d.Tax < 0)
@@ -343,15 +344,27 @@ namespace Onion.BussinesLogic.Services.Concrete
                 sale.DeliveryFee = 0m;
             }
 
-            var deliveryFee = sale.IsDelivery ? sale.DeliveryFee : 0m;
-            var calcTotal = grossTotal - lineDiscountTotal + lineTaxTotal + deliveryFee;
-            if (sale.Total <= 0 || sale.Total < calcTotal)
-                sale.Total = calcTotal;
-            sale.SubTotal = grossTotal;
-            if (sale.Discount <= 0)
-                sale.Discount = lineDiscountTotal;
-            if (sale.Tax <= 0)
-                sale.Tax = lineTaxTotal;
+            var deliveryFee = sale.IsDelivery ? decimal.Round(Math.Max(0m, sale.DeliveryFee), 2) : 0m;
+            var effectiveDiscount = lineDiscountTotal > 0m
+                ? decimal.Round(Math.Min(grossTotal, lineDiscountTotal), 2)
+                : decimal.Round(Math.Clamp(sale.Discount, 0m, grossTotal), 2);
+            var effectiveTax = lineTaxTotal > 0m
+                ? decimal.Round(lineTaxTotal, 2)
+                : decimal.Round(Math.Max(0m, sale.Tax), 2);
+            var effectiveLegalTip = decimal.Round(Math.Max(0m, sale.LegalTip), 2);
+            var effectiveTaxWithheld = decimal.Round(Math.Clamp(sale.TaxWithheld, 0m, grossTotal + effectiveTax), 2);
+
+            var calcTotal = decimal.Round(
+                Math.Max(0m, grossTotal - effectiveDiscount + effectiveTax + effectiveLegalTip - effectiveTaxWithheld + deliveryFee),
+                2);
+
+            sale.SubTotal = decimal.Round(grossTotal, 2);
+            sale.Discount = effectiveDiscount;
+            sale.Tax = effectiveTax;
+            sale.LegalTip = effectiveLegalTip;
+            sale.TaxWithheld = effectiveTaxWithheld;
+            sale.DeliveryFee = deliveryFee;
+            sale.Total = calcTotal;
 
             var paymentTotal = 0m;
             foreach (var payment in paymentLines)

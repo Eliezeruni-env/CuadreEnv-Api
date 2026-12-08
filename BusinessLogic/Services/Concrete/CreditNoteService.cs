@@ -113,15 +113,32 @@ namespace Onion.BussinesLogic.Services.Concrete
                     note.Details.Add(nd);
                 }
 
-                note.TotalAmount = note.Details.Sum(x => x.LineTotal);
+                note.TotalAmount = decimal.Round(note.Details.Sum(x => x.LineTotal), 2);
 
                 await _creditNoteRepo.AddAsync(note);
 
-                // Update sale status and notes based on returned quantities
+                // Update sale status, CreditedQuantity per detail, and totals based on returned quantities
                 if (sale != null)
                 {
-                    sale.Total = Math.Max(0m, sale.Total - note.TotalAmount);
-                    sale.PaidAmount = Math.Min(sale.PaidAmount, sale.Total);
+                    foreach (var retDetail in request.Details)
+                    {
+                        var remainingToCredit = retDetail.Quantity;
+                        foreach (var sd in sale.Details.Where(x => x.ProductId == retDetail.ProductId))
+                        {
+                            if (remainingToCredit <= 0m) break;
+                            if (sd.OriginalQuantity <= 0m) sd.OriginalQuantity = sd.Quantity;
+                            var availableOnLine = Math.Max(0m, sd.OriginalQuantity - sd.CreditedQuantity);
+                            var applyQty = Math.Min(availableOnLine, remainingToCredit);
+                            if (applyQty > 0m)
+                            {
+                                sd.CreditedQuantity = decimal.Round(sd.CreditedQuantity + applyQty, 2);
+                                remainingToCredit -= applyQty;
+                            }
+                        }
+                    }
+
+                    sale.Total = decimal.Round(Math.Max(0m, sale.Total - note.TotalAmount), 2);
+                    sale.PaidAmount = decimal.Round(Math.Min(sale.PaidAmount, sale.Total), 2);
                     var totalSoldUnits = sale.Details.Sum(sd => sd.Quantity);
                     var returnedByProduct = await _db.CreditNotes
                         .Where(x => x.CompanyId == companyId && x.SaleId == sale.Id && !x.IsDeleted)
