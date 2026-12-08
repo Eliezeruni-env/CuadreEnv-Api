@@ -64,36 +64,91 @@ namespace Onion.BussinesLogic.Services.Concrete
                 ? await _db.Customers.AsNoTracking().Where(c => c.CompanyId == companyId && customerIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, c => c.Name)
                 : new Dictionary<int, string>();
             var sales = saleIds.Count > 0
-                ? await _db.Sales.AsNoTracking().Where(s => s.CompanyId == companyId && saleIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, s => s.InvoiceFolio)
-                : new Dictionary<int, string>();
+                ? await _db.Sales.AsNoTracking()
+                    .Where(s => s.CompanyId == companyId && saleIds.Contains(s.Id))
+                    .ToDictionaryAsync(s => s.Id, s => new { s.InvoiceFolio, s.SubTotal, s.Tax, s.TaxRate, s.PaymentType, s.Status })
+                : new Dictionary<int, dynamic>().ToDictionary(k => k.Key, v => new { InvoiceFolio = string.Empty, SubTotal = 0m, Tax = 0m, TaxRate = 0m, PaymentType = PaymentType.CASH, Status = SaleStatus.PAID });
             var products = productIds.Count > 0
-                ? await _db.Products.AsNoTracking().Where(p => p.CompanyId == companyId && productIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.Description)
-                : new Dictionary<int, string>();
+                ? await _db.Products.AsNoTracking()
+                    .Where(p => p.CompanyId == companyId && productIds.Contains(p.Id))
+                    .ToDictionaryAsync(p => p.Id, p => new { p.Description, Code = !string.IsNullOrWhiteSpace(p.Barcode) ? p.Barcode : p.Reference })
+                : new Dictionary<int, dynamic>().ToDictionary(k => k.Key, v => new { Description = string.Empty, Code = (string?)null });
 
-            return notes.Select(note => new CreditNoteDto
+            var noteNumbers = notes.Select(n => n.Number).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct().ToList();
+            var cashRefundDescriptions = noteNumbers.Count > 0
+                ? await _db.CashMovements.AsNoTracking()
+                    .Where(m => m.CompanyId == companyId && !m.IsDeleted && m.Type == Onion.Domain.Finance.CashMovementType.Refund && m.Description != null)
+                    .Select(m => m.Description!)
+                    .ToListAsync()
+                : new List<string>();
+
+            return notes.Select(note =>
             {
-                Id = note.Id,
-                SaleId = note.SaleId,
-                Number = note.Number,
-                InvoiceNumber = note.SaleId.HasValue && sales.TryGetValue(note.SaleId.Value, out var folio) && !string.IsNullOrWhiteSpace(folio)
-                    ? folio
-                    : (note.SaleId.HasValue ? $"FAC-{note.SaleId.Value:D6}" : null),
-                Date = note.Date,
-                CompanyId = note.CompanyId,
-                CustomerId = note.CustomerId,
-                CustomerName = customers.TryGetValue(note.CustomerId, out var cName) ? cName : null,
-                TotalAmount = decimal.Round(note.TotalAmount, 2),
-                Reason = note.Reason,
-                ReturnToStock = note.ReturnToStock,
-                Details = note.Details.Select(d => new CreditNoteDetailDto
+                var hasSale = note.SaleId.HasValue && sales.TryGetValue(note.SaleId.Value, out var saleInfo);
+                var saleMeta = hasSale ? sales[note.SaleId!.Value] : null;
+                var effectiveTotal = note.TotalAmount > 0m
+                    ? decimal.Round(note.TotalAmount, 2)
+                    : decimal.Round(note.Details.Sum(d => d.LineTotal), 2);
+
+                decimal taxRate = 0m;
+                if (saleMeta != null && saleMeta.Tax > 0m)
                 {
-                    Id = d.Id,
-                    ProductId = d.ProductId,
-                    ProductName = products.TryGetValue(d.ProductId, out var pName) ? pName : $"Producto #{d.ProductId}",
-                    Quantity = d.Quantity,
-                    UnitPrice = d.UnitPrice,
-                    LineTotal = decimal.Round(d.LineTotal, 2)
-                }).ToList()
+                    taxRate = saleMeta.TaxRate > 0m
+                        ? (saleMeta.TaxRate > 1m ? saleMeta.TaxRate / 100m : saleMeta.TaxRate)
+                        : (saleMeta.SubTotal > 0m ? saleMeta.Tax / saleMeta.SubTotal : 0.18m);
+                }
+
+                var subTotal = taxRate > 0m
+                    ? decimal.Round(effectiveTotal / (1m + taxRate), 2)
+                    : effectiveTotal;
+                var taxAmount = decimal.Round(Math.Max(0m, effectiveTotal - subTotal), 2);
+
+                var isCashRefund = !string.IsNullOrWhiteSpace(note.Number) &&
+                    cashRefundDescriptions.Any(desc => desc.Contains(note.Number, StringComparison.OrdinalIgnoreCase));
+                var refundMethod = isCashRefund
+                    ? "CASH"
+                    : (saleMeta?.PaymentType == PaymentType.CREDIT ? "CREDIT" : "BALANCE");
+                var creditNoteType = saleMeta?.Status == SaleStatus.PARTIALLY_CREDITED ? 2 : 1;
+
+                return new CreditNoteDto
+                {
+                    Id = note.Id,
+                    SaleId = note.SaleId,
+                    Number = note.Number,
+                    InvoiceNumber = saleMeta != null && !string.IsNullOrWhiteSpace(saleMeta.InvoiceFolio)
+                        ? saleMeta.InvoiceFolio
+                        : (note.SaleId.HasValue ? $"FAC-{note.SaleId.Value:D6}" : null),
+                    Date = note.Date,
+                    CompanyId = note.CompanyId,
+                    CustomerId = note.CustomerId,
+                    CustomerName = customers.TryGetValue(note.CustomerId, out var cName) ? cName : "Consumidor final",
+                    SubTotal = subTotal,
+                    TaxAmount = taxAmount,
+                    TotalAmount = effectiveTotal,
+                    RefundMethod = refundMethod,
+                    CreditNoteType = creditNoteType,
+                    Reason = note.Reason,
+                    ReturnToStock = note.ReturnToStock,
+                    Details = note.Details.Select(d =>
+                    {
+                        var lineTotal = decimal.Round(d.LineTotal, 2);
+                        var lineSub = taxRate > 0m ? decimal.Round(lineTotal / (1m + taxRate), 2) : lineTotal;
+                        var lineTax = decimal.Round(Math.Max(0m, lineTotal - lineSub), 2);
+                        var hasProd = products.TryGetValue(d.ProductId, out var prodMeta);
+                        return new CreditNoteDetailDto
+                        {
+                            Id = d.Id,
+                            ProductId = d.ProductId,
+                            ProductCode = hasProd && !string.IsNullOrWhiteSpace(prodMeta!.Code) ? prodMeta.Code : $"PROD-{d.ProductId}",
+                            ProductName = hasProd && !string.IsNullOrWhiteSpace(prodMeta!.Description) ? prodMeta.Description : $"Producto #{d.ProductId}",
+                            Quantity = d.Quantity,
+                            UnitPrice = d.UnitPrice,
+                            SubTotal = lineSub,
+                            TaxAmount = lineTax,
+                            LineTotal = lineTotal
+                        };
+                    }).ToList()
+                };
             }).ToList();
         }
 

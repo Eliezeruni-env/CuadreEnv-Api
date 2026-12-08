@@ -13,7 +13,11 @@ namespace Onion.BussinesLogic.Dtos
         public int CompanyId { get; set; }
         public int CustomerId { get; set; }
         public string? CustomerName { get; set; }
+        public decimal SubTotal { get; set; }
+        public decimal TaxAmount { get; set; }
         public decimal TotalAmount { get; set; }
+        public string RefundMethod { get; set; } = "BALANCE";
+        public int CreditNoteType { get; set; } = 1;
         public string? Reason { get; set; }
         public bool ReturnToStock { get; set; }
         public List<CreditNoteDetailDto> Details { get; set; } = new List<CreditNoteDetailDto>();
@@ -23,9 +27,12 @@ namespace Onion.BussinesLogic.Dtos
     {
         public int Id { get; set; }
         public int ProductId { get; set; }
+        public string? ProductCode { get; set; }
         public string? ProductName { get; set; }
         public decimal Quantity { get; set; }
         public decimal UnitPrice { get; set; }
+        public decimal SubTotal { get; set; }
+        public decimal TaxAmount { get; set; }
         public decimal LineTotal { get; set; }
         public decimal OriginalQuantity { get; set; }
         public decimal CreditedQuantity { get; set; }
