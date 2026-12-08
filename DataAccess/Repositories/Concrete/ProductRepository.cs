@@ -214,7 +214,10 @@ namespace Onion.DataAccess.Repositories.Concrete
 
         public async Task UpdateAsync(Product entity, CancellationToken ct = default)
         {
-            _dbSet.Update(entity);
+            if (_context.Entry(entity).State == EntityState.Detached)
+            {
+                _dbSet.Update(entity);
+            }
             await _context.SaveChangesAsync(ct);
         }
 

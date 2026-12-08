@@ -28,6 +28,7 @@ public class CloseCashSessionRequest
     public string? SupervisorPin { get; set; }
     public int? SupervisorUserId { get; set; }
     public string? ClosingComment { get; set; }
+    public bool ForceCancelPendingSales { get; set; }
 
     // Backward-compatible aliases used by the original cash-session client.
     public decimal DeclaredCash

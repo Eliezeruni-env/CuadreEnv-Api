@@ -61,25 +61,23 @@ namespace Onion.Controllers
             }
 
             var paymentLines = new List<Payment>();
-            if (!string.IsNullOrWhiteSpace(dto.PaymentMethod))
-            {
-                var method = PaymentMethod.CASH;
-                if (Enum.TryParse<PaymentMethod>(dto.PaymentMethod, true, out var parsed))
-                    method = parsed;
-                else if (dto.PaymentMethod.Contains("Transfer", StringComparison.OrdinalIgnoreCase))
-                    method = PaymentMethod.TRANSFER;
-                else if (dto.PaymentMethod.Contains("Tarj", StringComparison.OrdinalIgnoreCase) || dto.PaymentMethod.Contains("Card", StringComparison.OrdinalIgnoreCase))
-                    method = PaymentMethod.CARD;
+            var resolvedMethodText = string.IsNullOrWhiteSpace(dto.PaymentMethod) ? "CASH" : dto.PaymentMethod.Trim();
+            var method = PaymentMethod.CASH;
+            if (Enum.TryParse<PaymentMethod>(resolvedMethodText, true, out var parsed))
+                method = parsed;
+            else if (resolvedMethodText.Contains("Transfer", StringComparison.OrdinalIgnoreCase))
+                method = PaymentMethod.TRANSFER;
+            else if (resolvedMethodText.Contains("Tarj", StringComparison.OrdinalIgnoreCase) || resolvedMethodText.Contains("Card", StringComparison.OrdinalIgnoreCase))
+                method = PaymentMethod.CARD;
 
-                paymentLines.Add(new Payment
-                {
-                    Amount = 0m,
-                    PaymentMethod = method,
-                    Reference = dto.PaymentReference ?? dto.PaymentMethod,
-                    AmountReceived = dto.AmountReceived,
-                    ChangeAmount = dto.ChangeAmount
-                });
-            }
+            paymentLines.Add(new Payment
+            {
+                Amount = 0m,
+                PaymentMethod = method,
+                Reference = dto.PaymentReference ?? resolvedMethodText,
+                AmountReceived = dto.AmountReceived.HasValue && dto.AmountReceived.Value > 0m ? dto.AmountReceived : null,
+                ChangeAmount = dto.ChangeAmount.HasValue && dto.ChangeAmount.Value >= 0m ? dto.ChangeAmount : null
+            });
 
             var created = await _service.CreateSaleAsync(sale, key, dto.CashRegisterId, paymentLines);
             return CreatedAtAction(nameof(Get), new { id = created.Id }, Onion.Common.Models.ApiResponse<object>.Ok(created));

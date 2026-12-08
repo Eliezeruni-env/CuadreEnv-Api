@@ -91,7 +91,9 @@ namespace Onion.Domain
         POS_PRESENCIAL = 1,
         CREDITO = 2,
         SERVICIO = 3,
-        ONLINE = 4
+        ONLINE = 4,
+        MOBILE = 5,
+        MOBILE_POS = 6
     }
 
     public class Sale : BaseEntity

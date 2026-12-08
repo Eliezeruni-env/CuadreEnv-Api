@@ -143,88 +143,120 @@ namespace Onion.BussinesLogic.Services.Concrete
                     throw new CustomException(new Onion.Common.Models.Error { Code = "FISCAL_RNC_REQUIRED", Message = "Fiscal RNC is required for B01 invoices.", Language = "ES" });
             }
 
-            // Auto-resolve or validate CashSession and CashRegister
+            // Normalize UTC dates for PostgreSQL timestamptz compatibility
+            if (sale.Date == default)
+                sale.Date = DateTime.UtcNow;
+            else if (sale.Date.Kind == DateTimeKind.Unspecified)
+                sale.Date = DateTime.SpecifyKind(sale.Date, DateTimeKind.Utc);
+            else if (sale.Date.Kind == DateTimeKind.Local)
+                sale.Date = sale.Date.ToUniversalTime();
+
+            if (sale.DueDate.HasValue)
+            {
+                if (sale.DueDate.Value.Kind == DateTimeKind.Unspecified)
+                    sale.DueDate = DateTime.SpecifyKind(sale.DueDate.Value, DateTimeKind.Utc);
+                else if (sale.DueDate.Value.Kind == DateTimeKind.Local)
+                    sale.DueDate = sale.DueDate.Value.ToUniversalTime();
+            }
+
+            var isCreditSale = sale.PaymentType == PaymentType.CREDIT || sale.OriginChannel == SaleOriginChannel.CREDITO;
+            var isPosSale = sale.OriginChannel is SaleOriginChannel.POS_PRESENCIAL or SaleOriginChannel.MOBILE or SaleOriginChannel.MOBILE_POS;
+
+            // Auto-resolve or validate CashSession and CashRegister (NEVER attach credit/CxC sales to a POS cash session)
             Onion.Domain.Finance.CashSession? session = null;
             var currentCashierId = _currentUserService?.UserId ?? 0;
 
-            // 1. Try to fetch the requested CashSessionId if provided
-            if (sale.CashSessionId.HasValue && sale.CashSessionId.Value > 0)
+            if (isCreditSale)
             {
-                var found = await _uow.CashSessions.GetByIdAsync(sale.CashSessionId.Value);
-                if (found != null && found.Status == CashSessionStatus.Open && (sale.CompanyId <= 0 || found.CompanyId == sale.CompanyId) && (currentCashierId <= 0 || found.CashierUserId == currentCashierId))
-                {
-                    session = found;
-                }
+                sale.CashSessionId = null;
+                sale.CashRegisterId = null;
             }
-
-            // 2. If no open session found by CashSessionId, try by CashRegisterId
-            if (session == null && sale.CashRegisterId.HasValue && sale.CashRegisterId.Value > 0)
+            else
             {
-                session = (await _uow.CashSessions.FindAsync(s => s.CashRegisterId == sale.CashRegisterId.Value && s.Status == CashSessionStatus.Open && (sale.CompanyId <= 0 || s.CompanyId == sale.CompanyId) && (currentCashierId <= 0 || s.CashierUserId == currentCashierId)))?.FirstOrDefault();
-            }
-
-            // 3. Fallback: find ANY active open session belonging to this company
-            if (session == null)
-            {
-                session = (await _uow.CashSessions.FindAsync(s => s.Status == CashSessionStatus.Open && (sale.CompanyId <= 0 || s.CompanyId == sale.CompanyId) && (currentCashierId <= 0 || s.CashierUserId == currentCashierId)))?.FirstOrDefault();
-            }
-
-            // 4. Auto-healing: If no open session exists, check if any CashRegister is marked OPEN and auto-create the session
-            if (session == null)
-            {
-                CashRegister? reg = null;
-                if (sale.CashRegisterId.HasValue && sale.CashRegisterId.Value > 0)
+                // 1. Try to fetch the requested CashSessionId if provided
+                if (sale.CashSessionId.HasValue && sale.CashSessionId.Value > 0)
                 {
-                    reg = await _uow.CashRegisters.GetByIdAsync(sale.CashRegisterId.Value);
-                    if (reg != null && (reg.Status != CashRegisterStatus.OPEN || !reg.IsOpen || reg.IsDeleted || (sale.CompanyId > 0 && reg.CompanyId != sale.CompanyId) || (currentCashierId > 0 && reg.OpenedByUserId != currentCashierId)))
-                        reg = null;
-                }
-
-                if (reg == null)
-                {
-                    reg = (await _uow.CashRegisters.FindAsync(r => (sale.CompanyId <= 0 || r.CompanyId == sale.CompanyId) && r.Status == CashRegisterStatus.OPEN && r.IsOpen && !r.IsDeleted && (currentCashierId <= 0 || r.OpenedByUserId == currentCashierId)))?.FirstOrDefault();
-                }
-
-                if (reg != null)
-                {
-                    if (reg.OpenedByUserId is not > 0)
-                        throw new CustomException(new Onion.Common.Models.Error { Code = "CASHIER_REQUIRED", Message = "The open cash register has no valid cashier user.", Language = "EN" });
-                    var newSession = new Onion.Domain.Finance.CashSession
+                    var found = await _uow.CashSessions.GetByIdAsync(sale.CashSessionId.Value);
+                    if (found != null && found.Status == CashSessionStatus.Open && (sale.CompanyId <= 0 || found.CompanyId == sale.CompanyId))
                     {
-                        CompanyId = reg.CompanyId,
-                        CashRegisterId = reg.Id,
-                        CashierUserId = reg.OpenedByUserId.Value,
-                        OpeningAmount = reg.OpeningAmount,
-                        OpenedAt = reg.OpenedAt
-                    };
-                    await _uow.CashSessions.AddAsync(newSession);
-                    await _uow.SaveChangesAsync();
-                    session = newSession;
+                        session = found;
+                    }
                 }
-            }
 
-            // 5. Final assignment or validation
-            if (session != null)
-            {
-                sale.CashSessionId = session.Id;
-                sale.CashRegisterId = session.CashRegisterId;
-                if (sale.CompanyId <= 0 && session.CompanyId > 0)
-                    sale.CompanyId = session.CompanyId;
-            }
-            else if (sale.OriginChannel == SaleOriginChannel.POS_PRESENCIAL)
-            {
-                throw new CustomException(new Onion.Common.Models.Error
+                // 2. If no open session found by CashSessionId, try by CashRegisterId (preferring current cashier, falling back to same-company open session)
+                if (session == null && sale.CashRegisterId.HasValue && sale.CashRegisterId.Value > 0)
                 {
-                    Code = "CASH_SESSION_REQUIRED",
-                    Message = "No hay ninguna caja o turno abierto para registrar ventas. Por favor abra la caja antes de continuar.",
-                    Language = "ES"
-                });
+                    var regSessions = (await _uow.CashSessions.FindAsync(s => s.CashRegisterId == sale.CashRegisterId.Value && s.Status == CashSessionStatus.Open && (sale.CompanyId <= 0 || s.CompanyId == sale.CompanyId))).ToList();
+                    session = regSessions.FirstOrDefault(s => currentCashierId > 0 && s.CashierUserId == currentCashierId)
+                        ?? regSessions.OrderByDescending(s => s.OpenedAt).FirstOrDefault();
+                }
+
+                // 3. Fallback: find ANY active open session belonging to this company (preferring current cashier)
+                if (session == null)
+                {
+                    var companySessions = (await _uow.CashSessions.FindAsync(s => s.Status == CashSessionStatus.Open && (sale.CompanyId <= 0 || s.CompanyId == sale.CompanyId))).ToList();
+                    session = companySessions.FirstOrDefault(s => currentCashierId > 0 && s.CashierUserId == currentCashierId)
+                        ?? companySessions.OrderByDescending(s => s.OpenedAt).FirstOrDefault();
+                }
+
+                // 4. Auto-healing: If no open session exists, check if any CashRegister is marked OPEN and auto-create the session
+                if (session == null)
+                {
+                    CashRegister? reg = null;
+                    if (sale.CashRegisterId.HasValue && sale.CashRegisterId.Value > 0)
+                    {
+                        reg = await _uow.CashRegisters.GetByIdAsync(sale.CashRegisterId.Value);
+                        if (reg != null && (reg.Status != CashRegisterStatus.OPEN || !reg.IsOpen || reg.IsDeleted || (sale.CompanyId > 0 && reg.CompanyId != sale.CompanyId)))
+                            reg = null;
+                    }
+
+                    if (reg == null)
+                    {
+                        var openRegs = (await _uow.CashRegisters.FindAsync(r => (sale.CompanyId <= 0 || r.CompanyId == sale.CompanyId) && r.Status == CashRegisterStatus.OPEN && r.IsOpen && !r.IsDeleted)).ToList();
+                        reg = openRegs.FirstOrDefault(r => currentCashierId > 0 && r.OpenedByUserId == currentCashierId)
+                            ?? openRegs.OrderByDescending(r => r.OpenedAt).FirstOrDefault();
+                    }
+
+                    if (reg != null)
+                    {
+                        var resolvedCashierId = reg.OpenedByUserId is > 0 ? reg.OpenedByUserId.Value : currentCashierId;
+                        if (resolvedCashierId <= 0)
+                            throw new CustomException(new Onion.Common.Models.Error { Code = "CASHIER_REQUIRED", Message = "La caja abierta no tiene un cajero válido asignado.", Language = "ES" });
+                        var newSession = new Onion.Domain.Finance.CashSession
+                        {
+                            CompanyId = reg.CompanyId,
+                            CashRegisterId = reg.Id,
+                            CashierUserId = resolvedCashierId,
+                            OpeningAmount = reg.OpeningAmount,
+                            OpenedAt = reg.OpenedAt
+                        };
+                        await _uow.CashSessions.AddAsync(newSession);
+                        await _uow.SaveChangesAsync();
+                        session = newSession;
+                    }
+                }
+
+                // 5. Final assignment or validation
+                if (session != null)
+                {
+                    sale.CashSessionId = session.Id;
+                    sale.CashRegisterId = session.CashRegisterId;
+                    if (sale.CompanyId <= 0 && session.CompanyId > 0)
+                        sale.CompanyId = session.CompanyId;
+                }
+                else if (isPosSale)
+                {
+                    throw new CustomException(new Onion.Common.Models.Error
+                    {
+                        Code = "CASH_SESSION_REQUIRED",
+                        Message = "No hay ninguna caja o turno abierto para registrar ventas. Por favor abra la caja antes de continuar.",
+                        Language = "ES"
+                    });
+                }
             }
 
             if (sale.Details == null || sale.Details.Count == 0)
                 throw new CustomException(new Onion.Common.Models.Error { Code = "NO_ITEMS", Message = "Sale must have at least one item", Language = "ES" });
-
-            var isPosSale = sale.OriginChannel == SaleOriginChannel.POS_PRESENCIAL;
 
             if (sale.CashRegisterId.HasValue)
             {
@@ -334,11 +366,31 @@ namespace Onion.BussinesLogic.Services.Concrete
                 if (paymentLines.Count == 1 && (payment.Amount <= 0 || payment.Amount > sale.Total))
                     payment.Amount = sale.Total;
                 if (payment.Amount <= 0)
-                    throw new CustomException(new Onion.Common.Models.Error { Code = "INVALID_PAYMENT_AMOUNT", Message = "Payment amount must be greater than zero.", Language = "EN" });
-                if (payment.PaymentMethod == PaymentMethod.CASH && payment.AmountReceived.HasValue && payment.AmountReceived.Value < payment.Amount)
-                    throw new CustomException(new Onion.Common.Models.Error { Code = "INSUFFICIENT_AMOUNT_RECEIVED", Message = "Cash received cannot be less than the payment amount.", Language = "EN" });
-                if (payment.PaymentMethod == PaymentMethod.CASH && payment.AmountReceived.HasValue && (!payment.ChangeAmount.HasValue || payment.ChangeAmount.Value < 0))
-                    payment.ChangeAmount = payment.AmountReceived.Value - payment.Amount;
+                    throw new CustomException(new Onion.Common.Models.Error { Code = "INVALID_PAYMENT_AMOUNT", Message = "El monto del pago debe ser mayor a cero.", Language = "ES" });
+                if (payment.PaymentMethod == PaymentMethod.CASH)
+                {
+                    if (!payment.AmountReceived.HasValue || payment.AmountReceived.Value <= 0m)
+                    {
+                        payment.AmountReceived = payment.Amount;
+                        payment.ChangeAmount = 0m;
+                    }
+                    else if (payment.AmountReceived.Value < payment.Amount)
+                    {
+                        if (payment.Amount - payment.AmountReceived.Value <= 0.50m)
+                        {
+                            payment.AmountReceived = payment.Amount;
+                            payment.ChangeAmount = 0m;
+                        }
+                        else
+                        {
+                            throw new CustomException(new Onion.Common.Models.Error { Code = "INSUFFICIENT_AMOUNT_RECEIVED", Message = "El efectivo recibido no puede ser menor al monto a pagar.", Language = "ES" });
+                        }
+                    }
+                    else if (!payment.ChangeAmount.HasValue || payment.ChangeAmount.Value < 0m)
+                    {
+                        payment.ChangeAmount = decimal.Round(payment.AmountReceived.Value - payment.Amount, 2);
+                    }
+                }
                 paymentTotal += payment.Amount;
             }
 
@@ -438,11 +490,20 @@ namespace Onion.BussinesLogic.Services.Concrete
                     var warehouseId = group.WarehouseId;
                     var inventory = await _uow.Inventories.GetByProductAndWarehouseAsync(group.ProductId, warehouseId);
 
-                    // Auto-seed / sync warehouse inventory if it's missing but master product has stock
+                    // Auto-seed / sync warehouse inventory when missing or lagging behind master catalog product.Stock
                     if (inventory == null && product.Stock > 0)
                     {
                         await _uow.Inventories.TryIncreaseStockAsync(group.ProductId, warehouseId, sale.CompanyId, product.Stock, "System Auto-Sync");
                         inventory = await _uow.Inventories.GetByProductAndWarehouseAsync(group.ProductId, warehouseId);
+                    }
+                    else if (inventory != null && inventory.Quantity < group.Quantity && product.Stock >= group.Quantity)
+                    {
+                        var syncDelta = product.Stock - inventory.Quantity;
+                        if (syncDelta > 0)
+                        {
+                            await _uow.Inventories.TryIncreaseStockAsync(group.ProductId, warehouseId, sale.CompanyId, syncDelta, "System Catalog Sync");
+                            inventory = await _uow.Inventories.GetByProductAndWarehouseAsync(group.ProductId, warehouseId);
+                        }
                     }
 
                     var availableStock = inventory?.Quantity ?? product.Stock;
@@ -487,7 +548,7 @@ namespace Onion.BussinesLogic.Services.Concrete
                     deductions.Add((group.ProductId, group.Quantity, warehouseId, balanceStock));
                 }
 
-                if (!sale.CashSessionId.HasValue || !sale.CashRegisterId.HasValue)
+                if (!isCreditSale && (!sale.CashSessionId.HasValue || !sale.CashRegisterId.HasValue))
                 {
                     var openSession = (await _uow.CashSessions.FindAsync(s => s.CompanyId == sale.CompanyId && s.Status == Onion.Domain.Finance.CashSessionStatus.Open))
                         .OrderByDescending(s => s.OpenedAt).FirstOrDefault();

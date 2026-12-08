@@ -347,7 +347,7 @@ namespace Onion.Controllers
                 IdempotencyKey = idempotencyKey,
             };
 
-            foreach (var d in dto.Details)
+            foreach (var d in dto.Details ?? new List<Onion.BussinesLogic.Dtos.SaleDetailDto>())
             {
                 sale.Details.Add(new SaleDetail
                 {
@@ -360,7 +360,7 @@ namespace Onion.Controllers
                 });
             }
 
-            var paymentLines = dto.Payments.Select(p => new Payment
+            var paymentLines = (dto.Payments ?? new List<Onion.BussinesLogic.Dtos.PaymentComponentDto>()).Select(p => new Payment
             {
                 Amount = p.Amount,
                 PaymentMethod = p.Method,
@@ -378,6 +378,15 @@ namespace Onion.Controllers
                     Reference = dto.Payment.Reference,
                     AmountReceived = dto.Payment.AmountReceived,
                     ChangeAmount = dto.Payment.ChangeAmount
+                });
+            }
+            else if (paymentLines.Count == 0 && sale.PaymentType == PaymentType.CASH && sale.OriginChannel != SaleOriginChannel.CREDITO)
+            {
+                paymentLines.Add(new Payment
+                {
+                    Amount = sale.PaidAmount > 0 ? sale.PaidAmount : sale.Total,
+                    PaymentMethod = sale.PaymentMethod,
+                    Reference = sale.PaymentMethod.ToString()
                 });
             }
 

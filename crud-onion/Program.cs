@@ -437,8 +437,17 @@ try
         ALTER TABLE IF EXISTS ""CreditNotes"" ADD COLUMN IF NOT EXISTS ""SaleId"" integer NULL;
         CREATE INDEX IF NOT EXISTS ""IX_CreditNotes"" ON ""CreditNotes"" (""CompanyId"", ""SaleId"");
 
-        -- Data Exchange and Product Reference
+        -- Data Exchange and Product Reference & Runtime Safety Columns
         ALTER TABLE IF EXISTS ""Products"" ADD COLUMN IF NOT EXISTS ""Reference"" text NULL;
+        ALTER TABLE IF EXISTS ""Products"" ADD COLUMN IF NOT EXISTS ""Brand"" character varying(100) NULL;
+        ALTER TABLE IF EXISTS ""Products"" ADD COLUMN IF NOT EXISTS ""IsService"" boolean NOT NULL DEFAULT false;
+        ALTER TABLE IF EXISTS ""Products"" ADD COLUMN IF NOT EXISTS ""IsOrganic"" boolean NOT NULL DEFAULT false;
+        ALTER TABLE IF EXISTS ""Products"" ADD COLUMN IF NOT EXISTS ""AllowFractional"" boolean NOT NULL DEFAULT false;
+        ALTER TABLE IF EXISTS ""Products"" ADD COLUMN IF NOT EXISTS ""InvoiceWithoutStock"" boolean NOT NULL DEFAULT false;
+        ALTER TABLE IF EXISTS ""Products"" ADD COLUMN IF NOT EXISTS ""ProfitMargin"" numeric NULL;
+        ALTER TABLE IF EXISTS ""Products"" ADD COLUMN IF NOT EXISTS ""ReservedStock"" numeric NOT NULL DEFAULT 0;
+        ALTER TABLE IF EXISTS ""Products"" ADD COLUMN IF NOT EXISTS ""ImageUrl"" text NULL;
+        ALTER TABLE IF EXISTS ""Products"" ALTER COLUMN ""ImageUrl"" TYPE text;
         CREATE INDEX IF NOT EXISTS ""IX_Products_CompanyId_Reference"" ON ""Products"" (""CompanyId"", ""Reference"");
 
         CREATE TABLE IF NOT EXISTS ""ImportBatches"" (

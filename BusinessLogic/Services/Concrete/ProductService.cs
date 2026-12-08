@@ -495,6 +495,13 @@ namespace Onion.BussinesLogic.Services.Concrete
             entity.CreateBy = string.IsNullOrWhiteSpace(entity.CreateBy) ? (_currentUserService.UserId?.ToString() ?? "System") : entity.CreateBy;
             entity.ModifiedBy = string.IsNullOrWhiteSpace(entity.ModifiedBy) ? (_currentUserService.UserId?.ToString() ?? "System") : entity.ModifiedBy;
 
+            if (entity.ExpirationDate.HasValue)
+            {
+                entity.ExpirationDate = entity.ExpirationDate.Value.Kind == DateTimeKind.Unspecified
+                    ? DateTime.SpecifyKind(entity.ExpirationDate.Value, DateTimeKind.Utc)
+                    : entity.ExpirationDate.Value.ToUniversalTime();
+            }
+
             if (entity.ProductTypeId <= 0)
                 entity.ProductTypeId = 1;
 
@@ -505,17 +512,17 @@ namespace Onion.BussinesLogic.Services.Concrete
                 entity.UnitOfMeasurementId = 1;
 
             if (entity.MinimumQuantity < 0)
-                throw new CustomException(new Onion.Common.Models.Error { Code = "INVALID_STOCK", Message = "MinimumQuantity must be >= 0", Language = "ES" });
+                throw new CustomException(new Onion.Common.Models.Error { Code = "INVALID_STOCK", Message = "La cantidad mínima debe ser mayor o igual a cero.", Language = "ES" });
 
             if (entity.Cost < 0 || entity.Price < 0 || entity.Stock < 0)
-                throw new CustomException(new Onion.Common.Models.Error { Code = "INVALID_STOCK", Message = "Cost, Price and Stock must be >= 0", Language = "ES" });
+                throw new CustomException(new Onion.Common.Models.Error { Code = "INVALID_STOCK", Message = "El costo, precio y stock deben ser mayores o iguales a cero.", Language = "ES" });
 
             // Validate or fallback ProductType
-            if (entity.ProductTypeId > 0)
+            var pt = entity.ProductTypeId > 0 ? await _uow.ProductTypes.GetByIdAsync(entity.ProductTypeId) : null;
+            if (pt == null)
             {
-                var pt = await _uow.ProductTypes.GetByIdAsync(entity.ProductTypeId);
-                if (pt == null)
-                    entity.ProductTypeId = 1;
+                var firstPt = (await _uow.ProductTypes.FindAsync(t => t.Id > 0)).FirstOrDefault();
+                entity.ProductTypeId = firstPt?.Id ?? 1;
             }
 
             // Validate or auto-resolve Category for this company
@@ -607,7 +614,41 @@ namespace Onion.BussinesLogic.Services.Concrete
                     throw new CustomException(new Onion.Common.Models.Error { Code = "DUPLICATE_NAME", Message = "Product name already exists", Language = "ES" });
             }
 
+            var originalCompanyId = existing.CompanyId;
+            var originalCreationDate = existing.CreationDate;
+            var originalCreateBy = existing.CreateBy;
+            var originalActive = existing.Active;
+            var originalIsDeleted = existing.IsDeleted;
+            var originalCategoryId = existing.CategoryId;
+            var originalProductTypeId = existing.ProductTypeId;
+            var originalUomId = existing.UnitOfMeasurementId;
+
             _mapper.Map(entityDto, existing);
+
+            // Preserve immutable audit/tenant metadata and valid defaults
+            existing.CompanyId = originalCompanyId;
+            existing.CreationDate = originalCreationDate.Kind == DateTimeKind.Unspecified
+                ? DateTime.SpecifyKind(originalCreationDate, DateTimeKind.Utc)
+                : originalCreationDate.ToUniversalTime();
+            existing.CreateBy = originalCreateBy;
+            existing.Active = originalActive;
+            existing.IsDeleted = originalIsDeleted;
+
+            if (existing.ExpirationDate.HasValue)
+            {
+                existing.ExpirationDate = existing.ExpirationDate.Value.Kind == DateTimeKind.Unspecified
+                    ? DateTime.SpecifyKind(existing.ExpirationDate.Value, DateTimeKind.Utc)
+                    : existing.ExpirationDate.Value.ToUniversalTime();
+            }
+
+            if (existing.ProductTypeId <= 0)
+                existing.ProductTypeId = originalProductTypeId > 0 ? originalProductTypeId : 1;
+
+            if (existing.UnitOfMeasurementId <= 0)
+                existing.UnitOfMeasurementId = originalUomId > 0 ? originalUomId : 1;
+
+            if (existing.CategoryId <= 0)
+                existing.CategoryId = originalCategoryId;
 
             existing.Barcode = string.IsNullOrWhiteSpace(existing.Barcode) ? null : existing.Barcode.Trim();
             existing.ShortDescription = string.IsNullOrWhiteSpace(existing.ShortDescription) ? null : existing.ShortDescription.Trim();
@@ -618,27 +659,43 @@ namespace Onion.BussinesLogic.Services.Concrete
                 existing.InvoiceWithoutStock = true;
 
             if (existing.MinimumQuantity < 0)
-                throw new CustomException(new Onion.Common.Models.Error { Code = "INVALID_STOCK", Message = "MinimumQuantity must be >= 0", Language = "ES" });
+                throw new CustomException(new Onion.Common.Models.Error { Code = "INVALID_STOCK", Message = "La cantidad mínima debe ser mayor o igual a cero.", Language = "ES" });
 
             if (existing.Cost < 0 || existing.Price < 0 || existing.Stock < 0)
-                throw new CustomException(new Onion.Common.Models.Error { Code = "INVALID_STOCK", Message = "Cost, Price and Stock must be >= 0", Language = "ES" });
+                throw new CustomException(new Onion.Common.Models.Error { Code = "INVALID_STOCK", Message = "El costo, precio y stock deben ser mayores o iguales a cero.", Language = "ES" });
 
-            // Validate related entities to avoid FK errors (only if product type provided)
-            if (existing.ProductTypeId > 0)
+            // Validate or fallback ProductType to avoid FK errors
+            var pt2 = existing.ProductTypeId > 0 ? await _uow.ProductTypes.GetByIdAsync(existing.ProductTypeId) : null;
+            if (pt2 == null)
             {
-                var pt2 = await _uow.ProductTypes.GetByIdAsync(existing.ProductTypeId);
-                if (pt2 == null)
-                    existing.ProductTypeId = 1;
+                var firstPt = (await _uow.ProductTypes.FindAsync(t => t.Id > 0)).FirstOrDefault();
+                existing.ProductTypeId = firstPt?.Id ?? 1;
             }
 
-            if (existing.CategoryId > 0)
+            // Validate or auto-resolve Category for this company (handles both <= 0 and missing FK)
+            var cat2 = existing.CategoryId > 0 ? await _uow.Categories.GetByIdAsync(existing.CategoryId) : null;
+            if (cat2 == null)
             {
-                var cat2 = await _uow.Categories.GetByIdAsync(existing.CategoryId);
-                if (cat2 == null)
+                var existingCat = (await _uow.Categories.FindAsync(c => c.CompanyId == existing.CompanyId && c.Active && !c.IsDeleted)).FirstOrDefault();
+                if (existingCat != null)
                 {
-                    var existingCat = (await _uow.Categories.FindAsync(c => c.CompanyId == existing.CompanyId && c.Active && !c.IsDeleted)).FirstOrDefault();
-                    if (existingCat != null)
-                        existing.CategoryId = existingCat.Id;
+                    existing.CategoryId = existingCat.Id;
+                }
+                else
+                {
+                    var defaultCat = new Onion.Domain.Products.Category
+                    {
+                        Description = "General",
+                        CompanyId = existing.CompanyId,
+                        Active = true,
+                        IsDeleted = false,
+                        CreationDate = DateTime.UtcNow,
+                        CreateBy = "System",
+                        ModifiedBy = "System"
+                    };
+                    await _uow.Categories.AddAsync(defaultCat);
+                    await _uow.SaveChangesAsync();
+                    existing.CategoryId = defaultCat.Id;
                 }
             }
 

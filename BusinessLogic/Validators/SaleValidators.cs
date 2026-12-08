@@ -9,7 +9,7 @@ namespace Onion.BussinesLogic.Validators
         {
             RuleFor(x => x.ProductId).GreaterThan(0);
             RuleFor(x => x.Quantity).GreaterThan(0);
-            RuleFor(x => x.UnitPrice).GreaterThan(0);
+            RuleFor(x => x.UnitPrice).GreaterThanOrEqualTo(0);
         }
     }
 

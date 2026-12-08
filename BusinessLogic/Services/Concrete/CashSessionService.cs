@@ -99,6 +99,13 @@ public sealed class CashSessionService : ICashSessionService
             .Where(x => x.CompanyId == companyId && x.CashierUserId == cashierUserId && x.Status == CashSessionStatus.Open)
             .OrderByDescending(x => x.OpenedAt)
             .FirstOrDefaultAsync(cancellationToken);
+        if (session is null)
+        {
+            session = await _db.CashSessions.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.Status == CashSessionStatus.Open)
+                .OrderByDescending(x => x.OpenedAt)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
         if (session is null) return null;
 
         var payments = await _db.Payments.AsNoTracking()
@@ -178,18 +185,33 @@ public sealed class CashSessionService : ICashSessionService
 
         var retainedFloat = decimal.Round(request.RetainedFloat ?? 0m, 2);
         var cashToDeposit = decimal.Round(request.CashToDeposit ?? 0m, 2);
-        if ((request.RetainedFloat.HasValue || request.CashToDeposit.HasValue) &&
-            (retainedFloat > request.ActualAmount || cashToDeposit > request.ActualAmount ||
-             (request.RetainedFloat.HasValue && request.CashToDeposit.HasValue &&
-              decimal.Round(retainedFloat + cashToDeposit, 2) != decimal.Round(request.ActualAmount, 2))))
-            throw new CashSessionException("INVALID_CASH_DESTINATION", "El fondo retenido y el efectivo a depositar deben ser coherentes con el efectivo contado.");
+        var hasExplicitCashSplit = retainedFloat > 0m || cashToDeposit > 0m;
+        if (hasExplicitCashSplit)
+        {
+            if (retainedFloat > request.ActualAmount || cashToDeposit > request.ActualAmount)
+                throw new CashSessionException("INVALID_CASH_DESTINATION", "El fondo retenido y el efectivo a depositar no pueden superar el efectivo contado.");
 
-        var openSales = await _db.Sales.AsNoTracking()
-            .Where(x => x.CompanyId == companyId && x.CashSessionId == session.Id &&
+            if (retainedFloat > 0m && cashToDeposit == 0m)
+                cashToDeposit = decimal.Round(Math.Max(0m, request.ActualAmount - retainedFloat), 2);
+            else if (cashToDeposit > 0m && retainedFloat == 0m)
+                retainedFloat = decimal.Round(Math.Max(0m, request.ActualAmount - cashToDeposit), 2);
+            else if (Math.Abs(decimal.Round(retainedFloat + cashToDeposit, 2) - decimal.Round(request.ActualAmount, 2)) > 0.01m)
+                throw new CashSessionException("INVALID_CASH_DESTINATION", "El fondo retenido y el efectivo a depositar deben ser coherentes con el efectivo contado.");
+        }
+
+        // Only genuinely pending/partial POS sales (exclude soft-deleted, credit/CxC, and non-POS administrative invoices)
+        var openSalesList = await _db.Sales
+            .Where(x => !x.IsDeleted &&
+                        x.CompanyId == companyId &&
+                        x.CashSessionId == session.Id &&
+                        x.PaymentType != PaymentType.CREDIT &&
+                        x.OriginChannel != SaleOriginChannel.CREDITO &&
+                        x.OriginChannel != SaleOriginChannel.ADMINISTRATIVO &&
                         (x.Status == SaleStatus.PENDING || x.Status == SaleStatus.PARTIAL))
-            .CountAsync(cancellationToken);
-        if (openSales > 0)
-                throw new CashSessionException("OPEN_CASH_OPERATIONS", $"No se puede cerrar la caja: existen {openSales} venta(s) en espera que deben completarse o anularse primero.");
+            .ToListAsync(cancellationToken);
+
+        if (openSalesList.Count > 0 && !request.ForceCancelPendingSales)
+            throw new CashSessionException("OPEN_CASH_OPERATIONS", $"No se puede cerrar la caja: existen {openSalesList.Count} venta(s) en espera que deben completarse o anularse primero.");
 
         var status = difference == 0 ? CashClosingStatus.Exact : difference < 0 ? CashClosingStatus.Shortage : CashClosingStatus.Surplus;
         var settings = await _db.CompanySettings.AsNoTracking().SingleOrDefaultAsync(x => x.CompanyId == companyId, cancellationToken);
@@ -205,6 +227,17 @@ public sealed class CashSessionService : ICashSessionService
         }
 
         await using var transaction = await _db.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken);
+        if (openSalesList.Count > 0 && request.ForceCancelPendingSales)
+        {
+            var cancelTimestamp = DateTime.UtcNow;
+            foreach (var pendingSale in openSalesList)
+            {
+                pendingSale.Status = SaleStatus.CANCELLED;
+                pendingSale.CancellationReason = "Anulación automática al cerrar turno de caja";
+                pendingSale.CancelledAt = cancelTimestamp;
+                pendingSale.ModifiedBy = userId.ToString();
+            }
+        }
         session.Close(expected, request.ActualAmount, request.DeclaredCards, request.DeclaredTransfers, request.BreakdownJson ?? Serialize(request.Denominations), status, authorizedSupervisorId, request.Notes, request.CardBatchNumber, request.TransferVoucherCount, retainedFloat, cashToDeposit, request.DepositDestination);
         var register = await _db.CashRegisters.SingleOrDefaultAsync(x => x.Id == session.CashRegisterId && x.CompanyId == companyId, cancellationToken);
         if (register != null)

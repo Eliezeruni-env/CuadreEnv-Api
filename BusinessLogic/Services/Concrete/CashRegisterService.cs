@@ -107,7 +107,10 @@ namespace Onion.BussinesLogic.Services.Concrete
         {
             if (request.ActualAmount < 0) throw new ArgumentException("Closing amount cannot be negative", nameof(request.ActualAmount));
 
-            var activeSession = await _db.CashSessions.SingleOrDefaultAsync(x => x.CashRegisterId == id && x.Status == Onion.Domain.Finance.CashSessionStatus.Open);
+            var activeSession = await _db.CashSessions
+                .Where(x => x.CashRegisterId == id && x.Status == Onion.Domain.Finance.CashSessionStatus.Open)
+                .OrderByDescending(x => x.OpenedAt)
+                .FirstOrDefaultAsync();
             if (activeSession != null)
             {
                 if (userId is not > 0)
@@ -141,9 +144,13 @@ namespace Onion.BussinesLogic.Services.Concrete
                 var discrepancy = Onion.Domain.Finance.CashDiscrepancy.Calculate(expected, request.ActualAmount);
                 existing.Close(discrepancy, userId, request.BreakdownJson ?? "{}", DateTime.UtcNow);
 
-                if (Math.Abs(discrepancy.DifferenceAmount) > 0.01m &&
-                    (string.IsNullOrWhiteSpace(request.Notes) || request.Notes.Trim().Length < 10))
-                    throw new CashSessionException("CASH_CLOSE_JUSTIFICATION_REQUIRED", "Debe proporcionar una justificación detallada del descuadre (mínimo 10 caracteres).");
+                if (Math.Abs(discrepancy.DifferenceAmount) > 0.01m)
+                {
+                    if (string.IsNullOrWhiteSpace(request.Notes))
+                        request.Notes = $"Descuadre en arqueo de caja (Diferencia: RD$ {discrepancy.DifferenceAmount:N2})";
+                    else if (request.Notes.Trim().Length < 10)
+                        request.Notes = $"{request.Notes.Trim()} - Diferencia: RD$ {discrepancy.DifferenceAmount:N2}";
+                }
 
                 _uow.CashRegisters.Update(existing);
                 await _uow.SaveChangesAsync();
