@@ -131,10 +131,12 @@ namespace Onion.BussinesLogic.Services.Concrete
             if (sale.OriginChannel == SaleOriginChannel.CREDITO)
                 sale.PaymentType = PaymentType.CREDIT;
 
+            var isNonFiscalSale = sale.VoucherType == Onion.Domain.Invoices.VoucherType.NONE;
+
             if (_currentUserService?.UserId is > 0)
             {
                 var currentUser = await _uow.Users.GetByIdUnscopedAsync(_currentUserService.UserId.Value);
-                if (currentUser is not null && !currentUser.CanConfigureFiscalReceipt)
+                if (currentUser is not null && !currentUser.CanConfigureFiscalReceipt && !isNonFiscalSale)
                 {
                     sale.VoucherType = Onion.Domain.Invoices.VoucherType.B02;
                     sale.FiscalRnc = null;
@@ -145,7 +147,12 @@ namespace Onion.BussinesLogic.Services.Concrete
             if (sale.VoucherType == 0)
                 sale.VoucherType = Onion.Domain.Invoices.VoucherType.B02;
 
-            if (sale.VoucherType == Onion.Domain.Invoices.VoucherType.B01 && string.IsNullOrWhiteSpace(sale.FiscalRnc))
+            if (isNonFiscalSale)
+            {
+                sale.FiscalRnc = null;
+            }
+
+            if (!isNonFiscalSale && sale.VoucherType == Onion.Domain.Invoices.VoucherType.B01 && string.IsNullOrWhiteSpace(sale.FiscalRnc))
             {
                 if (sale.CustomerId.HasValue && sale.CustomerId.Value > 0)
                 {
@@ -652,36 +659,45 @@ namespace Onion.BussinesLogic.Services.Concrete
                     }
                 }
 
-                string? ncf = null;
-                if (_fiscalSequenceService is not null)
+                if (isNonFiscalSale)
                 {
-                    try
-                    {
-                        ncf = await _fiscalSequenceService.NextFiscalNumberAsync(sale.CompanyId, sale.VoucherType);
-                    }
-                    catch (FiscalSequenceExhaustedException ex)
-                    {
-                        _logger.LogWarning(ex,
-                            "Fiscal sequence {VoucherType} is unavailable for company {CompanyId}. The sale will be created without an NCF until a sequence is configured.",
-                            sale.VoucherType, sale.CompanyId);
-                    }
-                    catch (FiscalSequenceExpiredException ex)
-                    {
-                        _logger.LogWarning(ex,
-                            "Fiscal sequence {VoucherType} is expired for company {CompanyId}. The sale will be created without an NCF until a sequence is configured.",
-                            sale.VoucherType, sale.CompanyId);
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogWarning(ex, "Fiscal sequence {VoucherType} generation failed for company {CompanyId}. Continuing without NCF.", sale.VoucherType, sale.CompanyId);
-                    }
+                    sale.InvoiceFolio = $"NV-{sale.Id:D6}";
+                    sale.FiscalStatus = "NonFiscal";
+                    sale.FiscalMessage = "Venta directa registrada sin comprobante fiscal (Sin e-CF).";
                 }
+                else
+                {
+                    string? ncf = null;
+                    if (_fiscalSequenceService is not null)
+                    {
+                        try
+                        {
+                            ncf = await _fiscalSequenceService.NextFiscalNumberAsync(sale.CompanyId, sale.VoucherType);
+                        }
+                        catch (FiscalSequenceExhaustedException ex)
+                        {
+                            _logger.LogWarning(ex,
+                                "Fiscal sequence {VoucherType} is unavailable for company {CompanyId}. The sale will be created without an NCF until a sequence is configured.",
+                                sale.VoucherType, sale.CompanyId);
+                        }
+                        catch (FiscalSequenceExpiredException ex)
+                        {
+                            _logger.LogWarning(ex,
+                                "Fiscal sequence {VoucherType} is expired for company {CompanyId}. The sale will be created without an NCF until a sequence is configured.",
+                                sale.VoucherType, sale.CompanyId);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogWarning(ex, "Fiscal sequence {VoucherType} generation failed for company {CompanyId}. Continuing without NCF.", sale.VoucherType, sale.CompanyId);
+                        }
+                    }
 
-                sale.InvoiceFolio = ncf ?? string.Empty;
-                sale.FiscalStatus = "Processing";
-                sale.FiscalMessage = "Documento fiscal en cola de firma y transmisión.";
-                var fiscalDocument = Onion.Domain.Invoices.FiscalDocument.ForSale(sale.CompanyId, sale.Id, ncf);
-                await _uow.FiscalDocuments.AddAsync(fiscalDocument);
+                    sale.InvoiceFolio = ncf ?? string.Empty;
+                    sale.FiscalStatus = "Processing";
+                    sale.FiscalMessage = "Documento fiscal en cola de firma y transmisión.";
+                    var fiscalDocument = Onion.Domain.Invoices.FiscalDocument.ForSale(sale.CompanyId, sale.Id, ncf);
+                    await _uow.FiscalDocuments.AddAsync(fiscalDocument);
+                }
 
                 int performedBy = 0;
                 if (!string.IsNullOrWhiteSpace(sale.CreateBy) && int.TryParse(sale.CreateBy, out var parsed))

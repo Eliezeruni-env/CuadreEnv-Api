@@ -17,7 +17,8 @@ public sealed class DgiiReportService : IDgiiReportService
         var start = new DateTime(year, month, 1, 0, 0, 0, DateTimeKind.Utc);
         var end = start.AddMonths(1);
         var sales = await _db.Sales.AsNoTracking()
-            .Where(x => x.CompanyId == companyId && x.Date >= start && x.Date < end && x.Status != SaleStatus.CANCELLED)
+            .Where(x => !x.IsDeleted && x.CompanyId == companyId && x.Date >= start && x.Date < end &&
+                        x.Status != SaleStatus.CANCELLED && x.VoucherType != Onion.Domain.Invoices.VoucherType.NONE)
             .OrderBy(x => x.Date).ToListAsync(cancellationToken);
         var customerIds = sales.Where(x => x.CustomerId.HasValue).Select(x => x.CustomerId!.Value).Distinct().ToList();
         var customers = await _db.Customers.AsNoTracking().Where(x => customerIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, cancellationToken);
@@ -72,7 +73,10 @@ public sealed class DgiiReportService : IDgiiReportService
         ValidatePeriod(year, month);
         var start = new DateTime(year, month, 1, 0, 0, 0, DateTimeKind.Utc);
         var end = start.AddMonths(1);
-        var sales = await _db.Sales.AsNoTracking().Where(x => x.CompanyId == companyId && x.Status == SaleStatus.CANCELLED && x.Date >= start && x.Date < end).OrderBy(x => x.Date).ToListAsync(cancellationToken);
+        var sales = await _db.Sales.AsNoTracking()
+            .Where(x => !x.IsDeleted && x.CompanyId == companyId && x.Status == SaleStatus.CANCELLED &&
+                        x.VoucherType != Onion.Domain.Invoices.VoucherType.NONE && x.Date >= start && x.Date < end)
+            .OrderBy(x => x.Date).ToListAsync(cancellationToken);
         var rows = sales.Select(x => new[] { x.InvoiceFolio ?? string.Empty, x.Date.ToString("yyyyMMdd"), x.Notes ?? "ANULACION" }).ToList();
         return new DgiiReportResult("608", year, month, rows);
     }

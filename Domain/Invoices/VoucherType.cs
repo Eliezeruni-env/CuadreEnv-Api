@@ -9,5 +9,6 @@ public enum VoucherType
     B15 = 15,
     E31 = 31,
     E32 = 32,
-    E34 = 34
+    E34 = 34,
+    NONE = 99
 }

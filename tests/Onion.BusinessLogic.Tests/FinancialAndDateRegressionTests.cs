@@ -422,4 +422,56 @@ public sealed class FinancialAndDateRegressionTests
         var crossTenant = await service.GetByIdAsync(companyId: 1, id: 3);
         Assert.Null(crossTenant);
     }
+
+    [Fact]
+    public async Task SaleService_CreateAsync_NonFiscalMode_SkipsFiscalSequenceAndFiscalDocument()
+    {
+        using var db = CreateInMemoryDbContext(Guid.NewGuid().ToString(), companyId: 1);
+        var uow = new UnitOfWork(db);
+
+        var warehouse = new Warehouse { Id = 1, CompanyId = 1, Name = "Almacén Principal", Code = "ALM-1" };
+        var product = new Product { Id = 1, CompanyId = 1, Description = "Artículo Directo", Price = 400m, Cost = 200m, Stock = 15m, ProductTypeId = 1 };
+        var inv = new Inventory { Id = 1, CompanyId = 1, WarehouseId = 1, ProductId = 1, Quantity = 15m };
+
+        await db.Warehouses.AddAsync(warehouse);
+        await db.Products.AddAsync(product);
+        await db.Inventories.AddAsync(inv);
+        await db.SaveChangesAsync();
+
+        var fiscalSeqMock = new Mock<IFiscalSequenceService>();
+        var currentUserMock = new Mock<ICurrentUserService>();
+        currentUserMock.Setup(u => u.CompanyId).Returns(1);
+        currentUserMock.Setup(u => u.UserId).Returns(10);
+
+        var saleService = new SaleService(
+            uow,
+            NullLogger<SaleService>.Instance,
+            new Mock<IPaginationService>().Object,
+            fiscalSequenceService: fiscalSeqMock.Object,
+            currentUserService: currentUserMock.Object);
+
+        var sale = new Sale
+        {
+            CompanyId = 1,
+            OriginChannel = SaleOriginChannel.ADMINISTRATIVO,
+            VoucherType = Onion.Domain.Invoices.VoucherType.NONE,
+            PaymentType = PaymentType.CASH,
+            Details = new List<SaleDetail>
+            {
+                new SaleDetail { ProductId = 1, Quantity = 2m, UnitPrice = 400m, WarehouseId = 1 }
+            }
+        };
+
+        var created = await saleService.CreateAsync(sale, new List<Payment>
+        {
+            new Payment { PaymentMethod = PaymentMethod.CASH, Amount = 800m, AmountReceived = 800m }
+        });
+
+        Assert.Equal(Onion.Domain.Invoices.VoucherType.NONE, created.VoucherType);
+        Assert.StartsWith("NV-", created.InvoiceFolio);
+        Assert.Equal("NonFiscal", created.FiscalStatus);
+        Assert.Equal(800m, created.Total);
+        fiscalSeqMock.Verify(f => f.NextFiscalNumberAsync(It.IsAny<int>(), It.IsAny<Onion.Domain.Invoices.VoucherType>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.Empty(await db.FiscalDocuments.ToListAsync());
+    }
 }
