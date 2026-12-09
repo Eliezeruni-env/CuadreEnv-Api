@@ -411,6 +411,23 @@ namespace Onion.Controllers
             return CreatedAtAction(nameof(Get), new { id = created.Id }, response);
         }
 
+        public sealed class FiscalizeSaleRequest
+        {
+            public Onion.Domain.Invoices.VoucherType VoucherType { get; set; } = Onion.Domain.Invoices.VoucherType.B02;
+            public string? FiscalRnc { get; set; }
+            public string? FiscalBusinessName { get; set; }
+        }
+
+        [HttpPost("{id:int}/fiscalize")]
+        [HttpPost("/api/sales/{id:int}/fiscalize")]
+        public async Task<IActionResult> Fiscalize(int id, [FromBody] FiscalizeSaleRequest? request)
+        {
+            var req = request ?? new FiscalizeSaleRequest();
+            var updated = await _service.FiscalizeAsync(id, req.VoucherType, req.FiscalRnc, req.FiscalBusinessName);
+            await EnrichSalesAsync(new[] { updated });
+            return Ok(Onion.Common.Models.ApiResponse<object>.Ok(updated, "Venta convertida a factura fiscal (e-CF / NCF) exitosamente."));
+        }
+
         [HttpPost("/api/v1/pos/sync-outbox")]
         public async Task<IActionResult> SyncOutbox([FromBody] List<Onion.BussinesLogic.Dtos.SaleRequestDto> requests)
         {

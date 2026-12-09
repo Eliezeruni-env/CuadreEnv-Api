@@ -17,5 +17,6 @@ namespace Onion.BussinesLogic.Services.Abstract
         // Payment-related convenience
         Task AddPaymentAsync(int saleId, Payment payment, string? method = null, int? cashRegisterId = null);
         Task CancelAsync(int saleId, string reason);
+        Task<Sale> FiscalizeAsync(int saleId, Onion.Domain.Invoices.VoucherType voucherType, string? fiscalRnc = null, string? fiscalBusinessName = null);
     }
 }

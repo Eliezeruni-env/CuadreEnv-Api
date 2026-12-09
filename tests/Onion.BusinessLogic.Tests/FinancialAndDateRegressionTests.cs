@@ -473,5 +473,22 @@ public sealed class FinancialAndDateRegressionTests
         Assert.Equal(800m, created.Total);
         fiscalSeqMock.Verify(f => f.NextFiscalNumberAsync(It.IsAny<int>(), It.IsAny<Onion.Domain.Invoices.VoucherType>(), It.IsAny<CancellationToken>()), Times.Never);
         Assert.Empty(await db.FiscalDocuments.ToListAsync());
+
+        // Now convert the non-fiscal sale into a fiscal B01 e-CF / NCF invoice
+        fiscalSeqMock
+            .Setup(f => f.NextFiscalNumberAsync(1, Onion.Domain.Invoices.VoucherType.B01, It.IsAny<CancellationToken>()))
+            .ReturnsAsync("B0100000042");
+
+        var fiscalized = await saleService.FiscalizeAsync(
+            created.Id,
+            Onion.Domain.Invoices.VoucherType.B01,
+            fiscalRnc: "131234567",
+            fiscalBusinessName: "Empresa Caribe SRL");
+
+        Assert.Equal(Onion.Domain.Invoices.VoucherType.B01, fiscalized.VoucherType);
+        Assert.Equal("B0100000042", fiscalized.InvoiceFolio);
+        Assert.Equal("131234567", fiscalized.FiscalRnc);
+        Assert.Equal("Processing", fiscalized.FiscalStatus);
+        Assert.Single(await db.FiscalDocuments.ToListAsync());
     }
 }

@@ -763,6 +763,90 @@ namespace Onion.BussinesLogic.Services.Concrete
             await _uow.SaveChangesAsync();
         }
 
+        public async Task<Sale> FiscalizeAsync(
+            int saleId,
+            Onion.Domain.Invoices.VoucherType voucherType,
+            string? fiscalRnc = null,
+            string? fiscalBusinessName = null)
+        {
+            var sale = await _uow.Sales.GetByIdWithDetailsAsync(saleId)
+                ?? throw new CustomException(new Onion.Common.Models.Error { Code = "NOT_FOUND", Message = "Venta no encontrada.", Language = "ES" });
+
+            if (_currentUserService?.CompanyId is > 0 && sale.CompanyId != _currentUserService.CompanyId.Value)
+                throw new CustomException(new Onion.Common.Models.Error { Code = "FORBIDDEN", Message = "La venta pertenece a otra empresa.", Language = "ES" });
+
+            if (sale.IsDeleted || sale.Status == SaleStatus.CANCELLED || sale.Status == SaleStatus.CREDITED)
+                throw new CustomException(new Onion.Common.Models.Error { Code = "SALE_NOT_FISCALIZABLE", Message = "No se puede fiscalizar una venta anulada o acreditada.", Language = "ES" });
+
+            if (sale.VoucherType != Onion.Domain.Invoices.VoucherType.NONE &&
+                !string.IsNullOrWhiteSpace(sale.InvoiceFolio) &&
+                !sale.InvoiceFolio.StartsWith("NV-", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new CustomException(new Onion.Common.Models.Error { Code = "ALREADY_FISCAL", Message = $"Esta factura ya cuenta con comprobante fiscal ({sale.InvoiceFolio}).", Language = "ES" });
+            }
+
+            if (voucherType == 0 || voucherType == Onion.Domain.Invoices.VoucherType.NONE)
+                voucherType = Onion.Domain.Invoices.VoucherType.B02;
+
+            var resolvedRnc = fiscalRnc?.Trim();
+            var resolvedBusinessName = fiscalBusinessName?.Trim();
+            if (string.IsNullOrWhiteSpace(resolvedRnc) && sale.CustomerId.HasValue && sale.CustomerId.Value > 0)
+            {
+                var cust = await _uow.Customers.GetByIdAsync(sale.CustomerId.Value);
+                if (cust is not null)
+                {
+                    resolvedRnc = !string.IsNullOrWhiteSpace(cust.Rnc) ? cust.Rnc.Trim() : cust.Identification?.Trim();
+                    if (string.IsNullOrWhiteSpace(resolvedBusinessName))
+                        resolvedBusinessName = cust.Name;
+                }
+            }
+
+            if ((voucherType == Onion.Domain.Invoices.VoucherType.B01 || voucherType == Onion.Domain.Invoices.VoucherType.E31) &&
+                string.IsNullOrWhiteSpace(resolvedRnc))
+            {
+                throw new CustomException(new Onion.Common.Models.Error { Code = "FISCAL_RNC_REQUIRED", Message = "El RNC o Cédula es obligatorio para emitir comprobante de Crédito Fiscal (B01 / E31).", Language = "ES" });
+            }
+
+            string? ncf = null;
+            if (_fiscalSequenceService is not null)
+            {
+                try
+                {
+                    ncf = await _fiscalSequenceService.NextFiscalNumberAsync(sale.CompanyId, voucherType);
+                }
+                catch (FiscalSequenceExhaustedException ex)
+                {
+                    _logger.LogWarning(ex, "Fiscal sequence {VoucherType} exhausted while fiscalizing sale {SaleId}.", voucherType, sale.Id);
+                }
+                catch (FiscalSequenceExpiredException ex)
+                {
+                    _logger.LogWarning(ex, "Fiscal sequence {VoucherType} expired while fiscalizing sale {SaleId}.", voucherType, sale.Id);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Fiscal sequence {VoucherType} failed while fiscalizing sale {SaleId}.", voucherType, sale.Id);
+                }
+            }
+
+            sale.VoucherType = voucherType;
+            sale.FiscalRnc = resolvedRnc;
+            if (!string.IsNullOrWhiteSpace(resolvedBusinessName))
+                sale.FiscalBusinessName = resolvedBusinessName;
+            sale.InvoiceFolio = !string.IsNullOrWhiteSpace(ncf) ? ncf : $"FAC-{sale.Id:D6}";
+            sale.FiscalStatus = "Processing";
+            sale.FiscalMessage = "Documento fiscal en cola de firma y transmisión.";
+
+            var existingDoc = (await _uow.FiscalDocuments.FindAsync(d => d.CompanyId == sale.CompanyId && d.SaleId == sale.Id && !d.IsDeleted)).FirstOrDefault();
+            if (existingDoc is null)
+            {
+                await _uow.FiscalDocuments.AddAsync(Onion.Domain.Invoices.FiscalDocument.ForSale(sale.CompanyId, sale.Id, ncf));
+            }
+
+            _uow.Sales.Update(sale);
+            await _uow.SaveChangesAsync();
+            return sale;
+        }
+
         public async Task DeleteAsync(int id)
         {
             var existing = await _uow.Sales.GetByIdAsync(id) ?? throw new CustomException(new Onion.Common.Models.Error { Code = "NOT_FOUND", Message = "Sale not found", Language = "ES" });
