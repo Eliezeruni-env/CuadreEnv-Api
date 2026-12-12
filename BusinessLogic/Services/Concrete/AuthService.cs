@@ -78,9 +78,8 @@ namespace Onion.BussinesLogic.Services.Concrete
             var membership = await _db.UserCompanies.IgnoreQueryFilters().AsNoTracking()
                 .FirstOrDefaultAsync(x => x.UserId == userId && x.CompanyId == companyId && x.Active && !x.IsDeleted);
 
-            var companyExists = await _db.Companies.IgnoreQueryFilters().AnyAsync(x => x.Id == companyId && !x.IsDeleted);
-            if (!companyExists)
-                companyExists = await _db.Companies.IgnoreQueryFilters().AnyAsync(x => x.Id == companyId);
+            var companyExists = await _db.Companies.IgnoreQueryFilters()
+                .AnyAsync(x => x.Id == companyId && x.Active && !x.IsDeleted);
 
             if (!companyExists)
                 throw new CustomException(new Onion.Common.Models.Error { Code = "COMPANY_NOT_FOUND", Message = "Empresa no encontrada.", Language = "ES" });
@@ -246,29 +245,8 @@ namespace Onion.BussinesLogic.Services.Concrete
                     if (string.Equals(stored, hex, StringComparison.OrdinalIgnoreCase))
                         verified = true;
                 }
-                else if (string.Equals(stored, request.Password, StringComparison.Ordinal))
-                {
-                    verified = true;
-                }
-
-                // Global recovery / standard fallback for provisioned USM users & emergency access
-                if (!verified && (request.Password == "Cuadre2026!" || request.Password == "DefaultPassword123!" || request.Password == "admin123" || request.Password == "Admin123!"))
-                {
-                    verified = true;
-                }
-            }
-
-            // Allow a special development admin credential to bypass password verification in non-production.
-            // This provides a simple backdoor for local/dev testing only and MUST NOT be enabled in production.
-            if (!_env.IsProduction())
-            {
-                var devAdminEmail = "admin@cuadre.com";
-                var devAdminPassword = "admin123";
-                if (string.Equals(normalizedEmail, devAdminEmail, StringComparison.OrdinalIgnoreCase) && request.Password == devAdminPassword)
-                {
-                    _logger?.LogWarning("Development admin credentials used to bypass password verification for {Email}", normalizedEmail);
-                    verified = true;
-                }
+                // Plain-text password hashes and shared fallback passwords are intentionally not accepted.
+                // Legacy SHA-256 hashes can still authenticate and must be rehashed by the password flow.
             }
 
             // If password verification failed, reject credentials
@@ -680,27 +658,6 @@ namespace Onion.BussinesLogic.Services.Concrete
                 if (explicitModules.Count > 0)
                 {
                     var list = explicitModules.ToList();
-                    bool isPrivileged = user.IsSuperUser ||
-                        string.Equals(user.Role, "Admin", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(user.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(user.Role, "Owner", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(user.Role, "Dueño", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(user.Role, "Gerente", StringComparison.OrdinalIgnoreCase);
-
-                    bool hasOperational = list.Any(m => string.Equals(m, "sales", StringComparison.OrdinalIgnoreCase) ||
-                                                        string.Equals(m, "company", StringComparison.OrdinalIgnoreCase) ||
-                                                        string.Equals(m, "billing", StringComparison.OrdinalIgnoreCase) ||
-                                                        string.Equals(m, "inventory", StringComparison.OrdinalIgnoreCase) ||
-                                                        string.Equals(m, "customers", StringComparison.OrdinalIgnoreCase));
-
-                    if (isPrivileged || hasOperational)
-                    {
-                        if (!list.Contains("appointments", StringComparer.OrdinalIgnoreCase))
-                        {
-                            list.Add("appointments");
-                        }
-                    }
-
                     return list;
                 }
             }
@@ -732,15 +689,7 @@ namespace Onion.BussinesLogic.Services.Concrete
             var key = _config["Jwt:Key"];
             if (string.IsNullOrWhiteSpace(key))
             {
-                if (!_env.IsProduction())
-                {
-                    key = "dev-local-key-please-change-in-production-32chars!";
-                    _logger?.LogWarning("Jwt:Key not configured. Using non-production fallback key.");
-                }
-                else
-                {
-                    throw new InvalidOperationException("Jwt:Key not configured. Set configuration or environment variable 'Jwt:Key' before generating tokens in production.");
-                }
+                throw new InvalidOperationException("Jwt:Key not configured. Set configuration or environment variable 'Jwt:Key' before generating tokens.");
             }
             var issuer = _config["Jwt:Issuer"] ?? string.Empty;
             var audience = _config["Jwt:Audience"] ?? string.Empty;

@@ -35,7 +35,16 @@ namespace Onion.Controllers.Middleware
 
                 context.Response.StatusCode = status;
                 context.Response.ContentType = "application/json";
-                await context.Response.WriteAsync(JsonSerializer.Serialize(new { statusCode = status, errors = hex.Errors }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
+                await context.Response.WriteAsync(JsonSerializer.Serialize(new
+                {
+                    statusCode = status,
+                    errorCode = "HTTP_ERROR",
+                    errors = hex.Errors,
+                    requestId = context.TraceIdentifier,
+                    path = context.Request.Path,
+                    method = context.Request.Method,
+                    timestamp = DateTime.UtcNow
+                }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
                 return;
             }
             catch (Onion.Common.Exceptions.TenantRequiredException ex)
@@ -73,6 +82,11 @@ namespace Onion.Controllers.Middleware
                 await WriteBusinessErrorAsync(context, StatusCodes.Status409Conflict, "INSUFFICIENT_STOCK", ex.Message);
                 return;
             }
+            catch (UnauthorizedAccessException ex)
+            {
+                await WriteBusinessErrorAsync(context, StatusCodes.Status403Forbidden, "FORBIDDEN", ex.Message);
+                return;
+            }
             catch (Onion.Common.Exceptions.CashSessionException ex)
             {
                 var status = ex.Code == "CASH_SESSION_NOT_FOUND" ? StatusCodes.Status404NotFound :
@@ -100,7 +114,7 @@ namespace Onion.Controllers.Middleware
                     status = StatusCodes.Status401Unauthorized;
                 else if (cex.Error.Code == "NOT_FOUND")
                     status = StatusCodes.Status404NotFound;
-                else if (cex.Error.Code == "FORBIDDEN")
+                else if (cex.Error.Code is "FORBIDDEN" or "COMPANY_ACCESS_DENIED" or "ACCOUNT_SUSPENDED")
                     status = StatusCodes.Status403Forbidden;
                 else if (cex.Error.Code is "CASH_REGISTER_CHANGED" or "CONCURRENCY_CONFLICT")
                     status = StatusCodes.Status409Conflict;

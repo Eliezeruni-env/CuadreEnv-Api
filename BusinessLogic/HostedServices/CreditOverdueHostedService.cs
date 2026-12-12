@@ -13,13 +13,13 @@ namespace Onion.BussinesLogic.HostedServices
     {
         private readonly IServiceScopeFactory _scopeFactory;
         private readonly ILogger<CreditOverdueHostedService> _logger;
-        // Temporary test interval; changed to 30 seconds for validation and will be reverted later.
-        private readonly TimeSpan _interval = TimeSpan.FromHours(1);
+        private readonly TimeSpan _interval;
 
         public CreditOverdueHostedService(IServiceScopeFactory scopeFactory, ILogger<CreditOverdueHostedService> logger)
         {
             _scopeFactory = scopeFactory;
             _logger = logger;
+            _interval = TimeSpan.FromMinutes(60);
         }
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)

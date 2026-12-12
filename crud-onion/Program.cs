@@ -164,9 +164,7 @@ if (builder.Environment.IsProduction() && string.IsNullOrWhiteSpace(builder.Conf
 var jwtKey = builder.Configuration["Jwt:Key"];
 if (string.IsNullOrWhiteSpace(jwtKey))
 {
-    if (builder.Environment.IsProduction())
-        throw new InvalidOperationException("Jwt:Key must be configured in Production.");
-    jwtKey = "dev-local-key-please-change-in-production-32chars!";
+    throw new InvalidOperationException("Jwt:Key must be configured before starting the API.");
 }
 else if (builder.Environment.IsProduction() && jwtKey.Length < 32)
 {
@@ -403,12 +401,14 @@ if ((app.Environment.IsEnvironment("IntegrationTesting") || app.Environment.IsDe
     }
 }
 
-// Ensure critical schema elements exist for PostgreSQL runtime compatibility
-try
+// Legacy runtime DDL is opt-in only. Normal schema changes must use reviewed EF migrations.
+if (builder.Configuration.GetValue<bool>("Database:ApplyRuntimeSchemaCompatibility"))
 {
-    using var startupScope = app.Services.CreateScope();
-    var db = startupScope.ServiceProvider.GetRequiredService<Onion.DataAccess.OnionDbContext>();
-    db.Database.ExecuteSqlRaw(@"
+    try
+    {
+        using var startupScope = app.Services.CreateScope();
+        var db = startupScope.ServiceProvider.GetRequiredService<Onion.DataAccess.OnionDbContext>();
+        db.Database.ExecuteSqlRaw(@"
         ALTER TABLE IF EXISTS ""Warehouses"" ADD COLUMN IF NOT EXISTS ""Code"" text NOT NULL DEFAULT '';
         UPDATE ""Warehouses"" SET ""Code"" = 'WH-' || ""Id"" WHERE ""Code"" = '' OR ""Code"" IS NULL;
         CREATE UNIQUE INDEX IF NOT EXISTS ""IX_Warehouses_CompanyId_Code"" ON ""Warehouses"" (""CompanyId"", ""Code"");
@@ -502,12 +502,15 @@ try
             ""ModifiedBy"" text NOT NULL DEFAULT ''
         );
         CREATE INDEX IF NOT EXISTS ""IX_DataExchangeLogs_CompanyId"" ON ""DataExchangeLogs"" (""CompanyId"");
-    ");
-}
-catch (Exception ex)
-{
-    var logger = app.Services.GetService<ILogger<Program>>();
-    logger?.LogWarning(ex, "Non-fatal: Database startup schema check encountered an issue.");
+        ");
+    }
+    catch (Exception ex)
+    {
+        var logger = app.Services.GetRequiredService<ILogger<Program>>();
+        logger.LogError(ex, "Legacy runtime schema compatibility failed.");
+        if (app.Environment.IsProduction())
+            throw;
+    }
 }
 
 app.Run();

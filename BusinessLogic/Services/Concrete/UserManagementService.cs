@@ -230,7 +230,7 @@ namespace Onion.BussinesLogic.Services.Concrete
                 BirthDate = req.BirthDate ?? DateTime.MinValue,
                 Gender = string.IsNullOrWhiteSpace(req.Gender) ? "M" : req.Gender.Trim(),
                 Role = companyId.HasValue ? requestedRole : "Admin",
-                CompanyId = companyId,
+                CompanyId = _currentUserService.IsGlobalAdministrator ? companyId : _currentUserService.CompanyId,
                 PasswordHash = hash,
                 AllowedModulesJson = SerializeAllowedModules(req.AllowedModules),
                 CanAccessMobilePOS = req.CanAccessMobilePOS,

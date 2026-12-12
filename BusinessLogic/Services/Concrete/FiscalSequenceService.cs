@@ -96,6 +96,9 @@ public sealed class FiscalSequenceService : Onion.BussinesLogic.Services.Abstrac
 
     public async Task<Onion.BussinesLogic.Services.Abstract.FiscalSequenceSummaryDto> CreateAsync(int companyId, Onion.BussinesLogic.Services.Abstract.CreateFiscalSequenceRequest request, CancellationToken cancellationToken = default)
     {
+        if (companyId <= 0)
+            throw new ArgumentOutOfRangeException(nameof(companyId));
+
         if (request.FromNumber < 0 || request.ToNumber < request.FromNumber)
             throw new ArgumentException("The fiscal range is invalid.");
         var prefix = request.Prefix.Trim().ToUpperInvariant();
@@ -104,24 +107,40 @@ public sealed class FiscalSequenceService : Onion.BussinesLogic.Services.Abstrac
         if (request.ExpirationDate.ToUniversalTime() <= DateTime.UtcNow)
             throw new ArgumentException("The fiscal sequence must expire in the future.");
 
-        var exists = await _db.FiscalSequences.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId && x.VoucherType == request.VoucherType && x.IsActive, cancellationToken);
-        if (exists) throw new InvalidOperationException("An active sequence already exists for this voucher type.");
-
-        var entity = new FiscalSequence
+        var strategy = _db.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
         {
-            CompanyId = companyId,
-            VoucherType = request.VoucherType,
-            Prefix = prefix,
-            CurrentNumber = request.FromNumber,
-            FromNumber = request.FromNumber,
-            ToNumber = request.ToNumber,
-            ExpirationDate = request.ExpirationDate.ToUniversalTime(),
-            WarningThreshold = Math.Max(0, request.WarningThreshold),
-            IsActive = true
-        };
-        entity.Validate();
-        await _db.FiscalSequences.AddAsync(entity, cancellationToken);
-        await _db.SaveChangesAsync(cancellationToken);
-        return new Onion.BussinesLogic.Services.Abstract.FiscalSequenceSummaryDto(entity.Id, entity.VoucherType, entity.Prefix, entity.CurrentNumber, entity.FromNumber, entity.ToNumber, entity.Remaining, entity.ExpirationDate, Math.Max(0, (entity.ExpirationDate.Date - DateTime.UtcNow.Date).Days), entity.IsActive, entity.Remaining <= entity.WarningThreshold);
+            await using var transaction = await _db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+            try
+            {
+                var exists = await _db.FiscalSequences.IgnoreQueryFilters()
+                    .AnyAsync(x => x.CompanyId == companyId && x.VoucherType == request.VoucherType && x.IsActive, cancellationToken);
+                if (exists)
+                    throw new InvalidOperationException("An active sequence already exists for this voucher type.");
+
+                var entity = new FiscalSequence
+                {
+                    CompanyId = companyId,
+                    VoucherType = request.VoucherType,
+                    Prefix = prefix,
+                    CurrentNumber = request.FromNumber,
+                    FromNumber = request.FromNumber,
+                    ToNumber = request.ToNumber,
+                    ExpirationDate = request.ExpirationDate.ToUniversalTime(),
+                    WarningThreshold = Math.Max(0, request.WarningThreshold),
+                    IsActive = true
+                };
+                entity.Validate();
+                await _db.FiscalSequences.AddAsync(entity, cancellationToken);
+                await _db.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                return new Onion.BussinesLogic.Services.Abstract.FiscalSequenceSummaryDto(entity.Id, entity.VoucherType, entity.Prefix, entity.CurrentNumber, entity.FromNumber, entity.ToNumber, entity.Remaining, entity.ExpirationDate, Math.Max(0, (entity.ExpirationDate.Date - DateTime.UtcNow.Date).Days), entity.IsActive, entity.Remaining <= entity.WarningThreshold);
+            }
+            catch
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                throw;
+            }
+        });
     }
 }

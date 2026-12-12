@@ -85,8 +85,15 @@ namespace Onion.Controllers.Middleware
                 try
                 {
                     var membershipValidator = context.RequestServices.GetService<ITenantMembershipValidator>();
-                    hasCompanyAccess = membershipValidator is null ||
-                        await membershipValidator.HasActiveAccessAsync(userId, resolvedCompanyId.Value);
+                    var db = context.RequestServices.GetRequiredService<Onion.DataAccess.OnionDbContext>();
+                    hasCompanyAccess = membershipValidator is not null
+                        ? await membershipValidator.HasActiveAccessAsync(userId, resolvedCompanyId.Value, context.RequestAborted)
+                        : await db.UserCompanies.IgnoreQueryFilters().AsNoTracking().AnyAsync(x =>
+                            x.UserId == userId &&
+                            x.CompanyId == resolvedCompanyId.Value &&
+                            x.Active &&
+                            !x.IsDeleted,
+                            context.RequestAborted);
                 }
                 catch (Exception)
                 {

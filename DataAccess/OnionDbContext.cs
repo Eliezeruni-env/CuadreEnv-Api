@@ -74,6 +74,49 @@ namespace Onion.DataAccess
             _organizationTenantProvider = organizationTenantProvider;
         }
 
+        public override int SaveChanges(bool acceptAllChangesOnSuccess)
+        {
+            ValidateTenantWriteScope();
+            return base.SaveChanges(acceptAllChangesOnSuccess);
+        }
+
+        public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+        {
+            return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        }
+
+        private void ValidateTenantWriteScope()
+        {
+            if (IsGlobalTenantAccess)
+                return;
+
+            var tenantCompanyId = TenantCompanyId;
+            foreach (var entry in ChangeTracker.Entries())
+            {
+                if (entry.State is not (EntityState.Added or EntityState.Modified or EntityState.Deleted))
+                    continue;
+
+                var companyProperty = entry.Metadata.FindProperty("CompanyId");
+                if (companyProperty is null || companyProperty.PropertyInfo is null)
+                    continue;
+
+                if (entry.Entity is Onion.Domain.Audit.AuditLog)
+                    continue;
+
+                var rawCompanyId = entry.Property("CompanyId").CurrentValue;
+                var entityCompanyId = rawCompanyId is int value ? value : 0;
+
+                if (tenantCompanyId is not > 0)
+                    throw new InvalidOperationException("A tenant company context is required for tenant-owned writes.");
+
+                if (entry.Entity is Onion.Domain.Users.RefreshToken)
+                    continue;
+
+                if (entityCompanyId != tenantCompanyId.Value)
+                    throw new InvalidOperationException("The entity does not belong to the current tenant company.");
+            }
+        }
+
 
 
         public DbSet<Company> Companies { get; set; } = null!;
@@ -829,6 +872,7 @@ namespace Onion.DataAccess
 
         public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
         {
+            ValidateTenantWriteScope();
             var now = DateTime.UtcNow;
             var auditEntries = ChangeTracker.Entries()
                 .Where(e => e.Entity is Onion.Common.Models.IAuditableEntity && e.Entity is not Onion.Domain.Audit.AuditLog &&
@@ -952,6 +996,7 @@ namespace Onion.DataAccess
                 });
             }
 
+            ValidateTenantWriteScope();
             return base.SaveChangesAsync(cancellationToken);
         }
 

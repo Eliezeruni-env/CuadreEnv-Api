@@ -51,7 +51,13 @@ namespace Onion.Controllers.Middleware
             }
 
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            await context.Response.WriteAsync("Unauthorized");
+            context.Response.ContentType = "application/json";
+            await context.Response.WriteAsJsonAsync(
+                Onion.Common.Models.ApiResponse<object>.Fail(
+                    "Unauthorized",
+                    new[] { "UNAUTHORIZED" },
+                    StatusCodes.Status401Unauthorized,
+                    "UNAUTHORIZED"));
         }
 
         private static bool FixedTimeEquals(string provided, string expected)

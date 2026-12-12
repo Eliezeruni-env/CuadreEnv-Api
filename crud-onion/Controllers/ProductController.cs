@@ -1,7 +1,9 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Onion.BussinesLogic.Dtos;
 using Onion.BussinesLogic.Services.Abstract;
 using Onion.Common.Exceptions;
+using Onion.DataAccess;
 using Onion.DataAccess.Models;
 
 namespace Onion.Controllers
@@ -14,22 +16,51 @@ namespace Onion.Controllers
     public class ProductController : ControllerBase
     {
         private readonly IProductService _productService;
+        private readonly OnionDbContext _db;
         private readonly ILogger<ProductController> _logger;
-        private readonly IConfiguration _configuration;
 
-        public ProductController(IProductService productService, ILogger<ProductController> logger, IConfiguration configuration)
+        public ProductController(IProductService productService, OnionDbContext db, ILogger<ProductController> logger)
             : base()
         {
             _productService = productService;
+            _db = db;
             _logger = logger;
-            _configuration = configuration;
         }
 
         [HttpGet("catalogs/preloaded")]
-        public IActionResult GetPreloadedCatalogs()
+        public async Task<IActionResult> GetPreloadedCatalogs(CancellationToken cancellationToken)
         {
-            var catalogs = _configuration.GetSection("ProductCatalogs:Preloaded").Get<List<PreloadedCatalogDto>>()
-                ?? new List<PreloadedCatalogDto>();
+            var products = await _db.Products
+                .AsNoTracking()
+                .Where(product => product.Active && !product.IsDeleted)
+                .Join(
+                    _db.Categories.AsNoTracking(),
+                    product => product.CategoryId,
+                    category => category.Id,
+                    (product, category) => new
+                    {
+                        CategoryId = category.Id,
+                        CategoryName = category.Description,
+                        Product = new PreloadedProductDto(
+                            product.Description,
+                            product.Barcode,
+                            product.Reference,
+                            category.Description,
+                            product.Cost,
+                            product.Price,
+                            product.Stock,
+                            product.MinimumQuantity)
+                    })
+                .ToListAsync(cancellationToken);
+
+            var catalogs = products
+                .GroupBy(item => new { item.CategoryId, item.CategoryName })
+                .OrderBy(group => group.Key.CategoryName)
+                .Select(group => new PreloadedCatalogDto(
+                    group.Key.CategoryName,
+                    group.Select(item => item.Product).ToList()))
+                .ToList();
+
             return Ok(Onion.Common.Models.ApiResponse<object>.Ok(catalogs));
         }
 

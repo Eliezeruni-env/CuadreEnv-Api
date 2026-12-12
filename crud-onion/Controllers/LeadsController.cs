@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Onion.DataAccess;
+using Onion.Common.Models;
 using System.Text.Json;
 
 namespace Onion.Controllers
@@ -44,12 +45,12 @@ namespace Onion.Controllers
 
         [HttpPost]
         [AllowAnonymous]
-        public async Task<IActionResult> CreateLead([FromBody] LeadDto dto)
+        public async Task<IActionResult> CreateLead([FromBody] LeadDto dto, CancellationToken cancellationToken)
         {
             // Honeypot anti-spam check
             if (!string.IsNullOrWhiteSpace(dto.Website))
             {
-                return Ok(new { ok = true, id = 999 });
+                return Ok(ApiResponse<object>.Ok(new { id = 999 }, "Lead accepted."));
             }
 
             if (string.IsNullOrWhiteSpace(dto.FullName) ||
@@ -58,7 +59,11 @@ namespace Onion.Controllers
                 string.IsNullOrWhiteSpace(dto.CompanyName) ||
                 string.IsNullOrWhiteSpace(dto.BusinessType))
             {
-                return BadRequest(new { ok = false, message = "Por favor completa todos los campos requeridos." });
+                return BadRequest(ApiResponse<object>.Fail(
+                    "Por favor completa todos los campos requeridos.",
+                    new[] { "LEAD_REQUIRED_FIELDS" },
+                    StatusCodes.Status400BadRequest,
+                    "LEAD_REQUIRED_FIELDS"));
             }
 
             try
@@ -111,19 +116,26 @@ namespace Onion.Controllers
                 AddParam("@userAgent", userAgent);
 
                 if (_context.Database.GetDbConnection().State != System.Data.ConnectionState.Open)
-                    await _context.Database.OpenConnectionAsync();
+                    await _context.Database.OpenConnectionAsync(cancellationToken);
 
-                var scalar = await cmd.ExecuteScalarAsync();
+                var scalar = await cmd.ExecuteScalarAsync(cancellationToken);
                 var newId = Convert.ToInt32(scalar);
 
                 _logger.LogInformation("Nuevo lead registrado exitosamente: #{Id} {FullName} ({Company})", newId, dto.FullName, dto.CompanyName);
 
-                return Ok(new { ok = true, id = newId, message = "Prospecto registrado exitosamente." });
+                return Ok(ApiResponse<object>.Ok(
+                    new { id = newId },
+                    "Prospecto registrado exitosamente."));
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error al guardar prospecto desde la landing page.");
-                return StatusCode(500, new { ok = false, message = "Error al procesar la solicitud en el servidor." });
+                return StatusCode(StatusCodes.Status500InternalServerError,
+                    ApiResponse<object>.Fail(
+                        "Error al procesar la solicitud en el servidor.",
+                        new[] { "LEAD_CREATE_FAILED" },
+                        StatusCodes.Status500InternalServerError,
+                        "LEAD_CREATE_FAILED"));
             }
         }
     }

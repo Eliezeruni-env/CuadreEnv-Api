@@ -181,10 +181,13 @@ namespace Onion.Controllers
 
                 if (req.CompanyId.HasValue)
                 {
-                    var company = (await _uow.Companies.FindAsync(c => c.Id == req.CompanyId.Value)).FirstOrDefault();
+                    var company = (await _uow.Companies.FindAsync(c => c.Id == req.CompanyId.Value && c.Active && !c.IsDeleted)).FirstOrDefault();
                     if (company == null)
-                        return BadRequest(new { error = "Company does not exist." });
+                        return BadRequest(new { error = "Company does not exist or is inactive." });
                 }
+
+                if (string.IsNullOrWhiteSpace(req.Password))
+                    return BadRequest(new { error = "Password is required." });
 
                 var newUser = new User
                 {
@@ -196,7 +199,7 @@ namespace Onion.Controllers
                     Gender = "M", // Default required field
                     CompanyId = req.CompanyId,
                     Role = string.IsNullOrWhiteSpace(req.Role) ? "Employee" : req.Role,
-                    PasswordHash = BCrypt.Net.BCrypt.HashPassword(req.Password ?? "DefaultPassword123!"), // Hash with BCrypt
+                    PasswordHash = BCrypt.Net.BCrypt.HashPassword(req.Password),
                     PhoneNumber = string.Empty
                 };
 

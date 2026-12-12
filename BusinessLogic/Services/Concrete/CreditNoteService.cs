@@ -222,8 +222,9 @@ namespace Onion.BussinesLogic.Services.Concrete
                     ReturnToStock = request.ReturnToStock
                 };
 
-                // generate number simple sequential (could be improved)
-                note.Number = $"CN-{DateTime.UtcNow:yyyyMMddHHmmss}";
+                // Include milliseconds and a cryptographically random suffix so concurrent requests
+                // cannot generate the same public credit-note number.
+                note.Number = $"CN-{DateTime.UtcNow:yyyyMMddHHmmssfff}-{Guid.NewGuid():N}"[..43].ToUpperInvariant();
 
                 foreach (var d in request.Details)
                 {
