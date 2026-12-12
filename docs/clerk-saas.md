@@ -87,8 +87,6 @@ El webhook y las tablas espejo no son la fuente de verdad de identidad: Clerk si
 
 ## Base local
 
-Desarrollo usa:
-
-`Server=(localdb)\\MSSQLLocalDB;Database=CuadreEnv;Trusted_Connection=True;TrustServerCertificate=True`
+Desarrollo usa PostgreSQL. Configura `ConnectionStrings__OnionCrud` mediante User Secrets o variables de entorno; no guardes la cadena en este repositorio.
 
 Activa `ApplyMigrationsOnStartup` únicamente en entornos controlados, o genera/aplica una migración EF antes de desplegar.

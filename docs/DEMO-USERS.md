@@ -34,13 +34,7 @@ No utilizar estas cuentas ni esta contraseña en producción.
 
 ## Aplicación de la base de datos
 
-El error `Invalid column name 'Address'` significa que la base de datos está atrasada respecto al modelo actual. Aplicar el script completo desde la raíz del repositorio:
-
-```powershell
-sqlcmd -S <servidor> -d <base-de-datos> -E -i .\artifacts\database-deploy.sql
-```
-
-O, en desarrollo con la cadena de conexión configurada:
+El error `column does not exist` significa que la base de datos está atrasada respecto al modelo actual. En desarrollo, con la cadena de conexión configurada, aplica las migraciones canónicas:
 
 ```powershell
 dotnet ef database update `

@@ -3,7 +3,7 @@
 ## Requisitos
 
 - .NET 10 Runtime en el servidor o una imagen publicada con `dotnet publish`.
-- SQL Server accesible desde la API.
+- PostgreSQL accesible desde la API.
 - Una identidad de despliegue con permisos para ejecutar el script de esquema.
 - Secretos configurados fuera del repositorio.
 
@@ -14,7 +14,7 @@ En ASP.NET Core, las secciones anidadas usan doble guion bajo (`__`):
 ```text
 ASPNETCORE_ENVIRONMENT=Production
 ASPNETCORE_URLS=http://+:8080
-ConnectionStrings__OnionCrud=Server=...;Database=...;User Id=...;Password=...;TrustServerCertificate=False;Encrypt=True
+ConnectionStrings__OnionCrud=Host=...;Port=5432;Database=...;Username=...;Password=...;SSL Mode=Require
 Jwt__Key=<secreto aleatorio de al menos 32 caracteres>
 Jwt__Issuer=onion-api
 Jwt__Audience=onion-api-audience
@@ -46,13 +46,7 @@ Desplegar el contenido de `publish` junto con `appsettings.json` y los archivos 
 
 ## Actualización de la base de datos
 
-El archivo `artifacts/database-deploy.sql` es un script idempotente generado desde las migraciones EF. Revisarlo y ejecutarlo con una cuenta de despliegue contra la base de datos destino:
-
-```powershell
-sqlcmd -S <servidor> -d <base-de-datos> -U <usuario> -P <password> -i .\artifacts\database-deploy.sql
-```
-
-Alternativamente, desde un entorno controlado con la cadena de conexión configurada:
+Aplicar las migraciones canónicas desde un entorno controlado con la cadena de conexión configurada:
 
 ```powershell
 dotnet ef database update `
@@ -78,5 +72,5 @@ En producción la aplicación no inicia si falta la cadena `ConnectionStrings:On
 - Rotar inmediatamente las credenciales SMTP y la API key que hayan estado previamente en el repositorio.
 - Generar una clave JWT nueva por ambiente; no reutilizar la de desarrollo.
 - Restringir `Frontend__Url` al origen real del frontend y usar HTTPS.
-- Configurar backups y recuperación de SQL Server antes de aplicar migraciones.
+- Configurar backups y recuperación de PostgreSQL antes de aplicar migraciones.
 - No habilitar migraciones automáticas al arrancar la API en producción; usar el script revisado o un job de despliegue separado.

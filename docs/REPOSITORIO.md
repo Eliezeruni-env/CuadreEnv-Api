@@ -23,7 +23,6 @@
 │   ├── Hubs/                         SignalR
 │   ├── Swagger/                      Filtros de OpenAPI
 │   ├── Webhooks/                     Webhooks y verificación de firmas
-│   ├── docs/                         Documentos operativos existentes
 │   ├── Program.cs                    Composición de la aplicación
 │   ├── appsettings*.json             Configuración por ambiente
 │   └── Properties/                   Perfiles de ejecución
@@ -153,7 +152,7 @@ dotnet ef migrations add NombreDescriptivo --project DataAccess/Onion.DataAccess
 dotnet ef database update --project DataAccess/Onion.DataAccess.csproj --startup-project crud-onion/crud-onion.csproj
 ```
 
-`ApplyMigrationsOnStartup` está deshabilitado por defecto. Solo debe activarse en desarrollo o en una base de integración aislada. El archivo `crud-onion/apply_migrations.sql` es histórico y usa sintaxis de SQL Server; no sustituye las migraciones Npgsql actuales.
+`ApplyMigrationsOnStartup` está deshabilitado por defecto. Solo debe activarse en desarrollo o en una base de integración aislada. Las migraciones canónicas están en `DataAccess/Migrations` y usan Npgsql.
 
 ## 9. Pruebas
 
@@ -203,12 +202,12 @@ Las pruebas de concurrencia de inventario, cierre de caja obsoleto y rollback in
 - **DGII:** envío fiscal opcional y asíncrono.
 - **SMTP:** correo transaccional.
 - **Clerk/Svix:** componentes heredados y webhooks conservados para compatibilidad; no son el flujo local vigente de autenticación.
-- **Frontend:** el backend acepta los orígenes configurados en CORS. Las instrucciones para Angular/proxy se encuentran en `crud-onion/docs/frontend-setup.md`.
+- **Frontend:** el backend acepta los orígenes configurados en CORS. Las instrucciones para Angular/proxy se encuentran en `docs/frontend-setup.md`.
 
 ## 12. Documentación existente
 
 - [`SISTEMA.md`](SISTEMA.md): visión completa funcional y técnica.
-- [`DEPLOYMENT.md`](DEPLOYMENT.md): referencia histórica de despliegue; debe actualizarse antes de usarla porque todavía menciona SQL Server y scripts que no corresponden al proveedor PostgreSQL actual.
-- [`crud-onion/docs/frontend-setup.md`](crud-onion/docs/frontend-setup.md): conectividad frontend-backend.
-- [`crud-onion/docs/financial-integrity-audit.md`](crud-onion/docs/financial-integrity-audit.md): auditoría de integridad financiera, decisiones y brechas de pruebas.
-- [`crud-onion/docs/clerk-saas.md`](crud-onion/docs/clerk-saas.md): referencia histórica de Clerk y multi-tenancy.
+- [`DEPLOYMENT.md`](DEPLOYMENT.md): publicación y actualización de PostgreSQL.
+- [`frontend-setup.md`](frontend-setup.md): conectividad frontend-backend.
+- [`financial-integrity-audit.md`](financial-integrity-audit.md): auditoría de integridad financiera, decisiones y brechas de pruebas.
+- [`clerk-saas.md`](clerk-saas.md): referencia histórica de Clerk y multi-tenancy.

@@ -178,12 +178,12 @@ Comprobaciones básicas:
 - La autorización fina por roles/módulos está preparada mediante atributos y convenciones, pero el bypass configurado para desarrollo/integración puede dejar el control granular pospuesto. La autenticación y el aislamiento de empresa siguen siendo requisitos del pipeline.
 - La integración histórica de Clerk no representa el flujo de autenticación vigente.
 - Las pruebas de concurrencia y de integración requieren un PostgreSQL real y una base aislada `OnionTest_*`.
-- `crud-onion/apply_migrations.sql` es un script histórico con sintaxis SQL Server. Para la aplicación actual debe usarse la cadena de migraciones EF Core en `DataAccess/Migrations` con Npgsql.
+- Las migraciones canónicas están en `DataAccess/Migrations` y deben aplicarse con EF Core y Npgsql.
 - El envío a DGII es externo a la transacción local; la garantía local se basa en outbox, reintentos e idempotencia.
 
 ## 9. Documentos relacionados
 
 - [`REPOSITORIO.md`](REPOSITORIO.md): estructura, desarrollo y operación del repositorio.
-- [`crud-onion/docs/frontend-setup.md`](crud-onion/docs/frontend-setup.md): conexión de un frontend local.
-- [`crud-onion/docs/financial-integrity-audit.md`](crud-onion/docs/financial-integrity-audit.md): decisiones de integridad financiera.
-- [`crud-onion/docs/clerk-saas.md`](crud-onion/docs/clerk-saas.md): referencia histórica de Clerk y multi-tenancy.
+- [`frontend-setup.md`](frontend-setup.md): conexión de un frontend local.
+- [`financial-integrity-audit.md`](financial-integrity-audit.md): decisiones de integridad financiera.
+- [`clerk-saas.md`](clerk-saas.md): referencia histórica de Clerk y multi-tenancy.

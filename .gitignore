@@ -64,6 +64,22 @@ project.fragment.lock.json
 artifacts/
 .artifacts/
 
+# Local secrets and environment configuration
+.env
+.env.*
+!.env.example
+*.secret.json
+*token*.json
+appsettings.*.local.json
+secrets.json
+
+# Local reports and publish output
+publish/
+coverage/
+TestResults/
+*.trx
+*.runsettings.local
+
 # ASP.NET Scaffolding
 ScaffoldingReadMe.txt
 
