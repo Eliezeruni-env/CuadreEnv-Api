@@ -302,113 +302,143 @@ namespace Onion.Controllers
                     : Guid.NewGuid().ToString();
             }
 
+            if (idempotencyKey.Length > 100)
+                return BadRequest(Onion.Common.Models.ApiResponse<object>.Fail("The idempotency key cannot exceed 100 characters."));
+
+            var requestPath = Request.Path.Value ?? string.Empty;
+            var tenantCompanyId = _dbContext?.TenantCompanyId ?? 0;
+            if (_dbContext != null && tenantCompanyId <= 0)
+                return BadRequest(Onion.Common.Models.ApiResponse<object>.Fail("A valid company is required."));
+
+            await using var transaction = _dbContext is null
+                ? null
+                : await _dbContext.Database.BeginTransactionAsync(HttpContext.RequestAborted);
             if (_dbContext != null)
             {
-                var now = DateTime.UtcNow;
-                var tenantCompanyId = _dbContext.TenantCompanyId ?? 0;
-                var reqPath = Request.Path.Value ?? string.Empty;
+                var lockKey = $"{tenantCompanyId}:{idempotencyKey}:{requestPath}";
+                await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT pg_advisory_xact_lock(hashtextextended({lockKey}, 0))",
+                    HttpContext.RequestAborted);
+
                 var existingRequest = await _dbContext.ProcessedRequests.AsNoTracking()
                     .IgnoreQueryFilters()
-                    .FirstOrDefaultAsync(x => x.CompanyId == tenantCompanyId && x.IdempotencyKey == idempotencyKey && x.RequestPath == reqPath && x.ExpiresAtUtc > now);
+                    .FirstOrDefaultAsync(x =>
+                        x.CompanyId == tenantCompanyId &&
+                        x.IdempotencyKey == idempotencyKey &&
+                        x.RequestPath == requestPath,
+                        HttpContext.RequestAborted);
                 if (existingRequest != null)
-                    return new ContentResult { StatusCode = existingRequest.StatusCode, ContentType = "application/json", Content = existingRequest.ResponseJson };
-
-                var existing = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstOrDefaultAsync(
-                    _dbContext.Sales, s => s.IdempotencyKey == idempotencyKey && !s.IsDeleted);
-                if (existing != null)
-                {
-                    return Ok(Onion.Common.Models.ApiResponse<object>.Ok(existing, "The request was already processed."));
-                }
+                    return IdempotentResponse(existingRequest);
             }
-            // Map DTO -> domain Sale
-            var sale = new Sale
+            try
             {
-                CustomerId = dto.CustomerId,
-                Total = dto.Total,
-                PaidAmount = dto.PaidAmount,
-                CashRegisterId = dto.CashRegisterId,
-                CashSessionId = dto.CashSessionId,
-                DueDate = dto.DueDate,
-                PaymentType = dto.PaymentType,
-                PaymentMethod = dto.PaymentMethod,
-                Notes = dto.Notes,
-                IsDelivery = dto.IsDelivery,
-                DeliveryAddress = dto.IsDelivery ? dto.DeliveryAddress?.Trim() : null,
-                DeliveryFee = dto.IsDelivery ? Math.Max(0m, dto.DeliveryFee) : 0m,
-                OriginChannel = dto.OriginChannel,
-                VoucherType = dto.VoucherType,
-                TaxRate = dto.TaxRate,
-                Tax = dto.TaxAmount,
-                Discount = dto.Discount,
-                TaxWithheld = dto.TaxWithheld,
-                LegalTip = dto.LegalTip,
-                FiscalRnc = dto.FiscalRnc,
-                FiscalBusinessName = dto.FiscalBusinessName,
-                IdempotencyKey = idempotencyKey,
-            };
-
-            foreach (var d in dto.Details ?? new List<Onion.BussinesLogic.Dtos.SaleDetailDto>())
-            {
-                sale.Details.Add(new SaleDetail
+                // Map DTO -> domain Sale
+                var sale = new Sale
                 {
-                    ProductId = d.ProductId,
-                    Quantity = d.Quantity,
-                    UnitPrice = d.UnitPrice,
-                    Discount = d.Discount,
-                    Tax = d.Tax,
-                    WarehouseId = d.WarehouseId ?? dto.WarehouseId
-                });
-            }
-
-            var paymentLines = (dto.Payments ?? new List<Onion.BussinesLogic.Dtos.PaymentComponentDto>()).Select(p => new Payment
-            {
-                Amount = p.Amount,
-                PaymentMethod = p.Method,
-                Reference = p.Reference,
-                AmountReceived = p.AmountReceived,
-                ChangeAmount = p.ChangeAmount
-            }).ToList();
-
-            if (paymentLines.Count == 0 && dto.Payment is not null)
-            {
-                paymentLines.Add(new Payment
-                {
-                    Amount = sale.Total > 0 ? sale.Total : sale.PaidAmount,
-                    PaymentMethod = dto.Payment.Method,
-                    Reference = dto.Payment.Reference,
-                    AmountReceived = dto.Payment.AmountReceived,
-                    ChangeAmount = dto.Payment.ChangeAmount
-                });
-            }
-            else if (paymentLines.Count == 0 && sale.PaymentType == PaymentType.CASH && sale.OriginChannel != SaleOriginChannel.CREDITO)
-            {
-                paymentLines.Add(new Payment
-                {
-                    Amount = sale.PaidAmount > 0 ? sale.PaidAmount : sale.Total,
-                    PaymentMethod = sale.PaymentMethod,
-                    Reference = sale.PaymentMethod.ToString()
-                });
-            }
-
-            var created = await _service.CreateAsync(sale, paymentLines);
-            await EnrichSalesAsync(new[] { created });
-            var response = Onion.Common.Models.ApiResponse<object>.Ok(created, "Sale created successfully.");
-            var responseJson = JsonSerializer.Serialize(response);
-            if (_dbContext != null)
-            {
-                await _dbContext.ProcessedRequests.AddAsync(new Onion.Domain.Requests.ProcessedRequest
-                {
-                    CompanyId = created.CompanyId,
-                    UserId = null,
+                    CustomerId = dto.CustomerId,
+                    Total = dto.Total,
+                    PaidAmount = dto.PaidAmount,
+                    CashRegisterId = dto.CashRegisterId,
+                    CashSessionId = dto.CashSessionId,
+                    DueDate = dto.DueDate,
+                    PaymentType = dto.PaymentType,
+                    PaymentMethod = dto.PaymentMethod,
+                    Notes = dto.Notes,
+                    IsDelivery = dto.IsDelivery,
+                    DeliveryAddress = dto.IsDelivery ? dto.DeliveryAddress?.Trim() : null,
+                    DeliveryFee = dto.IsDelivery ? Math.Max(0m, dto.DeliveryFee) : 0m,
+                    OriginChannel = dto.OriginChannel,
+                    VoucherType = dto.VoucherType,
+                    TaxRate = dto.TaxRate,
+                    Tax = dto.TaxAmount,
+                    Discount = dto.Discount,
+                    TaxWithheld = dto.TaxWithheld,
+                    LegalTip = dto.LegalTip,
+                    FiscalRnc = dto.FiscalRnc,
+                    FiscalBusinessName = dto.FiscalBusinessName,
                     IdempotencyKey = idempotencyKey,
-                    RequestPath = Request.Path.Value ?? string.Empty,
-                    StatusCode = StatusCodes.Status201Created,
-                    ResponseJson = responseJson,
-                    ExpiresAtUtc = DateTime.UtcNow.AddHours(72)
-                });
-                await _dbContext.SaveChangesAsync();
+                };
+
+                foreach (var d in dto.Details ?? new List<Onion.BussinesLogic.Dtos.SaleDetailDto>())
+                {
+                    sale.Details.Add(new SaleDetail
+                    {
+                        ProductId = d.ProductId,
+                        Quantity = d.Quantity,
+                        UnitPrice = d.UnitPrice,
+                        Discount = d.Discount,
+                        Tax = d.Tax,
+                        WarehouseId = d.WarehouseId ?? dto.WarehouseId
+                    });
+                }
+
+                var paymentLines = (dto.Payments ?? new List<Onion.BussinesLogic.Dtos.PaymentComponentDto>()).Select(p => new Payment
+                {
+                    Amount = p.Amount,
+                    PaymentMethod = p.Method,
+                    Reference = p.Reference,
+                    AmountReceived = p.AmountReceived,
+                    ChangeAmount = p.ChangeAmount
+                }).ToList();
+
+                if (paymentLines.Count == 0 && dto.Payment is not null)
+                {
+                    paymentLines.Add(new Payment
+                    {
+                        Amount = sale.Total > 0 ? sale.Total : sale.PaidAmount,
+                        PaymentMethod = dto.Payment.Method,
+                        Reference = dto.Payment.Reference,
+                        AmountReceived = dto.Payment.AmountReceived,
+                        ChangeAmount = dto.Payment.ChangeAmount
+                    });
+                }
+                else if (paymentLines.Count == 0 && sale.PaymentType == PaymentType.CASH && sale.OriginChannel != SaleOriginChannel.CREDITO)
+                {
+                    paymentLines.Add(new Payment
+                    {
+                        Amount = sale.PaidAmount > 0 ? sale.PaidAmount : sale.Total,
+                        PaymentMethod = sale.PaymentMethod,
+                        Reference = sale.PaymentMethod.ToString()
+                    });
+                }
+
+                var created = await _service.CreateAsync(sale, paymentLines);
+                await EnrichSalesAsync(new[] { created });
+                var response = Onion.Common.Models.ApiResponse<object>.Ok(created, "Sale created successfully.");
+                var responseJson = JsonSerializer.Serialize(response);
+                if (_dbContext != null)
+                {
+                    await _dbContext.ProcessedRequests.AddAsync(new Onion.Domain.Requests.ProcessedRequest
+                    {
+                        CompanyId = created.CompanyId,
+                        UserId = null,
+                        IdempotencyKey = idempotencyKey,
+                        RequestPath = requestPath,
+                        StatusCode = StatusCodes.Status201Created,
+                        ResponseJson = responseJson,
+                        ExpiresAtUtc = DateTime.UtcNow.AddHours(72)
+                    });
+                    await _dbContext.SaveChangesAsync(HttpContext.RequestAborted);
+                    await transaction!.CommitAsync(HttpContext.RequestAborted);
+                }
+                return CreatedAtAction(nameof(Get), new { id = created.Id }, response);
             }
-            return CreatedAtAction(nameof(Get), new { id = created.Id }, response);
+            catch
+            {
+                if (transaction != null)
+                    await transaction.RollbackAsync(CancellationToken.None);
+                throw;
+            }
+        }
+
+        private static IActionResult IdempotentResponse(Onion.Domain.Requests.ProcessedRequest request)
+        {
+            return new ContentResult
+            {
+                StatusCode = request.StatusCode,
+                ContentType = "application/json",
+                Content = request.ResponseJson
+            };
         }
 
         public sealed class FiscalizeSaleRequest
@@ -434,17 +464,47 @@ namespace Onion.Controllers
             var results = new List<object>();
             foreach (var request in requests ?? new())
             {
-                    var key = !string.IsNullOrWhiteSpace(request?.IdempotencyKey)
-                        ? request.IdempotencyKey.Trim()
-                        : Guid.NewGuid().ToString();
+                var key = !string.IsNullOrWhiteSpace(request?.IdempotencyKey)
+                    ? request.IdempotencyKey.Trim()
+                    : Guid.NewGuid().ToString();
                 if (request is null)
                 {
                     results.Add(new { success = false, idempotencyKey = key, data = (object?)null, errors = new[] { "Sale request is required." } });
                     continue;
                 }
 
+                Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? transaction = null;
                 try
                 {
+                    if (key.Length > 100)
+                        throw new InvalidOperationException("The idempotency key cannot exceed 100 characters.");
+
+                    var companyId = _dbContext?.TenantCompanyId ?? 0;
+                    var requestPath = Request.Path.Value ?? string.Empty;
+                    if (_dbContext != null && companyId > 0)
+                    {
+                        transaction = await _dbContext.Database.BeginTransactionAsync(HttpContext.RequestAborted);
+                        var lockKey = $"{companyId}:{key}:{requestPath}";
+                        await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+                            $"SELECT pg_advisory_xact_lock(hashtextextended({lockKey}, 0))",
+                            HttpContext.RequestAborted);
+
+                        var existingRequest = await _dbContext.ProcessedRequests.AsNoTracking()
+                            .IgnoreQueryFilters()
+                            .FirstOrDefaultAsync(x =>
+                                x.CompanyId == companyId &&
+                                x.IdempotencyKey == key &&
+                                x.RequestPath == requestPath,
+                                HttpContext.RequestAborted);
+                        if (existingRequest != null)
+                        {
+                            using var responseDocument = JsonDocument.Parse(existingRequest.ResponseJson);
+                            results.Add(responseDocument.RootElement.Clone());
+                            await transaction.RollbackAsync(HttpContext.RequestAborted);
+                            continue;
+                        }
+                    }
+
                     var sale = new Sale
                     {
                         CustomerId = request.CustomerId,
@@ -461,14 +521,39 @@ namespace Onion.Controllers
                         DeliveryAddress = request.IsDelivery ? request.DeliveryAddress?.Trim() : null,
                         DeliveryFee = request.IsDelivery ? Math.Max(0m, request.DeliveryFee) : 0m,
                         IdempotencyKey = key,
-                        Details = request.Details.Select(d => new SaleDetail { ProductId = d.ProductId, Quantity = d.Quantity, UnitPrice = d.UnitPrice, WarehouseId = d.WarehouseId }).ToList()
+                        Details = (request.Details ?? new List<Onion.BussinesLogic.Dtos.SaleDetailDto>())
+                            .Select(d => new SaleDetail { ProductId = d.ProductId, Quantity = d.Quantity, UnitPrice = d.UnitPrice, WarehouseId = d.WarehouseId })
+                            .ToList()
                     };
                     var created = await _service.CreateAsync(sale);
-                    results.Add(new { success = true, idempotencyKey = key, data = created, errors = Array.Empty<string>() });
+                    var result = new { success = true, idempotencyKey = key, data = created, errors = Array.Empty<string>() };
+                    if (transaction != null && _dbContext != null)
+                    {
+                        await _dbContext.ProcessedRequests.AddAsync(new Onion.Domain.Requests.ProcessedRequest
+                        {
+                            CompanyId = companyId,
+                            IdempotencyKey = key,
+                            RequestPath = requestPath,
+                            StatusCode = StatusCodes.Status200OK,
+                            ResponseJson = JsonSerializer.Serialize(result, new JsonSerializerOptions(JsonSerializerDefaults.Web)),
+                            ExpiresAtUtc = DateTime.UtcNow.AddHours(72)
+                        });
+                        await _dbContext.SaveChangesAsync(HttpContext.RequestAborted);
+                        await transaction.CommitAsync(HttpContext.RequestAborted);
+                    }
+                    results.Add(result);
                 }
                 catch (Exception ex)
                 {
+                    if (transaction != null)
+                        await transaction.RollbackAsync(CancellationToken.None);
                     results.Add(new { success = false, idempotencyKey = key, data = (object?)null, errors = new[] { ex.Message } });
+                }
+                finally
+                {
+                    if (transaction != null)
+                        await transaction.DisposeAsync();
+                    _dbContext?.ChangeTracker.Clear();
                 }
             }
             return Ok(Onion.Common.Models.ApiResponse<object>.Ok(results, "Offline batch processed."));

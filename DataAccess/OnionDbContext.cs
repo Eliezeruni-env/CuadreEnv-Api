@@ -1,6 +1,5 @@
 using Microsoft.EntityFrameworkCore;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using System.Text.Json;
 using System.ComponentModel.DataAnnotations.Schema;
@@ -870,7 +869,7 @@ namespace Onion.DataAccess
             configurationBuilder.Properties<DateTime?>().HaveConversion<NullableUtcDateTimeConverter>();
         }
 
-        public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
         {
             ValidateTenantWriteScope();
             var now = DateTime.UtcNow;
@@ -882,6 +881,7 @@ namespace Onion.DataAccess
             var actor = currentUser?.UserId?.ToString()
                 ?? currentUser?.UserEmail
                 ?? "system";
+            var pendingAuditLogs = new List<(Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry Entry, Onion.Domain.Audit.AuditLog AuditLog)>();
 
             foreach (var entry in auditEntries)
             {
@@ -889,6 +889,12 @@ namespace Onion.DataAccess
                 var changes = new Dictionary<string, object?>();
                 foreach (var property in entry.Properties)
                 {
+                    if (entry.State == EntityState.Added &&
+                        property.Metadata.Name == "Id" &&
+                        property.CurrentValue is int id &&
+                        id <= 0)
+                        continue;
+
                     if (entry.State == EntityState.Added)
                         changes[property.Metadata.Name] = new { Old = (object?)null, New = property.CurrentValue };
                     else if (entry.State == EntityState.Deleted)
@@ -977,7 +983,7 @@ namespace Onion.DataAccess
                         ? originalAuditCompanyId
                         : (int?)null;
 
-                AuditLogs.Add(new Onion.Domain.Audit.AuditLog
+                var auditLog = new Onion.Domain.Audit.AuditLog
                 {
                     CompanyId = auditCompanyId,
                     UserId = currentUser?.UserId,
@@ -993,11 +999,30 @@ namespace Onion.DataAccess
                     Timestamp = now,
                     AuditPayload = JsonSerializer.Serialize(changes),
                     Details = JsonSerializer.Serialize(changes)
-                });
+                };
+                AuditLogs.Add(auditLog);
+                pendingAuditLogs.Add((entry, auditLog));
             }
 
             ValidateTenantWriteScope();
-            return base.SaveChangesAsync(cancellationToken);
+            var savedCount = await base.SaveChangesAsync(cancellationToken);
+            var auditLogsNeedingEntityIds = 0;
+            foreach (var (entry, auditLog) in pendingAuditLogs)
+            {
+                if (auditLog.EntityId is > 0) continue;
+
+                var idValue = entry.Properties.FirstOrDefault(p => p.Metadata.Name == "Id")?.CurrentValue;
+                if (idValue is int entityId && entityId > 0)
+                {
+                    auditLog.EntityId = entityId;
+                    auditLogsNeedingEntityIds++;
+                }
+            }
+
+            if (auditLogsNeedingEntityIds > 0)
+                savedCount += await base.SaveChangesAsync(cancellationToken);
+
+            return savedCount;
         }
 
     

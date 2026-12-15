@@ -79,12 +79,14 @@ public sealed class SaleServiceTests
         {
             CompanyId = 1,
             IdempotencyKey = "  sale-55  ",
+            OriginChannel = SaleOriginChannel.POS_PRESENCIAL,
             Details = [new SaleDetail { ProductId = 20, Quantity = 1, UnitPrice = 10 }]
         });
 
         Assert.Same(existing, result);
         uow.Verify(x => x.BeginTransactionAsync(), Times.Never);
         uow.Verify(x => x.Sales.AddAsync(It.IsAny<Sale>()), Times.Never);
+        uow.Verify(x => x.CashSessions.FindAsync(It.IsAny<System.Linq.Expressions.Expression<Func<Onion.Domain.Finance.CashSession, bool>>>()), Times.Never);
     }
 
     private static SaleService CreateService(Mock<IUnitOfWork> uow)

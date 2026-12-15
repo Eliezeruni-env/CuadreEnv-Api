@@ -9,6 +9,7 @@ namespace Onion.BussinesLogic.Dtos
         public int WarehouseId { get; set; }
         public int SupplierId { get; set; }
         public DateTime ReceiptDate { get; set; }
+        public bool RequestApproval { get; set; }
         public List<PurchaseOrderReceiptDetailDto> Details { get; set; } = new List<PurchaseOrderReceiptDetailDto>();
     }
 

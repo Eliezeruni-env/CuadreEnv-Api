@@ -118,6 +118,21 @@ namespace Onion.BussinesLogic.Services.Concrete
                     throw new CustomException(new Onion.Common.Models.Error { Code = "FORBIDDEN", Message = "The sale belongs to another company.", Language = "ES" });
             }
 
+            if (!string.IsNullOrWhiteSpace(sale.IdempotencyKey))
+            {
+                var normalizedKey = sale.IdempotencyKey.Trim();
+                sale.IdempotencyKey = normalizedKey;
+                var existing = (await _uow.Sales.FindAsync(s =>
+                    s.CompanyId == sale.CompanyId &&
+                    s.IdempotencyKey == normalizedKey &&
+                    !s.IsDeleted))?.FirstOrDefault();
+                if (existing != null)
+                {
+                    var fullExisting = await _uow.Sales.GetByIdWithDetailsAsync(existing.Id);
+                    return fullExisting ?? existing;
+                }
+            }
+
             var paymentLines = payments?.Where(p => p is not null).ToList() ?? new List<Payment>();
             if (paymentLines.Count == 0 && sale.PaidAmount > 0)
             {
@@ -313,18 +328,6 @@ namespace Onion.BussinesLogic.Services.Concrete
                             });
                         }
                     }
-                }
-            }
-
-            if (!string.IsNullOrWhiteSpace(sale.IdempotencyKey))
-            {
-                var normalizedKey = sale.IdempotencyKey.Trim();
-                sale.IdempotencyKey = normalizedKey;
-                var existing = (await _uow.Sales.FindAsync(s => s.IdempotencyKey == normalizedKey && !s.IsDeleted))?.FirstOrDefault();
-                if (existing != null)
-                {
-                    var fullExisting = await _uow.Sales.GetByIdWithDetailsAsync(existing.Id);
-                    return fullExisting ?? existing;
                 }
             }
 
