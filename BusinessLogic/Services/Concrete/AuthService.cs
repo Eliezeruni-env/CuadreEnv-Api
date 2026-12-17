@@ -191,24 +191,27 @@ namespace Onion.BussinesLogic.Services.Concrete
             if (request is null) throw new ArgumentNullException(nameof(request));
             if (string.IsNullOrWhiteSpace(request.Email)) throw new ArgumentException("Email is required", nameof(request.Email));
             if (string.IsNullOrWhiteSpace(request.Password)) throw new ArgumentException("Password is required", nameof(request.Password));
+            if (string.IsNullOrWhiteSpace(request.Tenant))
+                throw InvalidLoginCredentials();
 
             var normalizedEmail = request.Email.Trim().ToLowerInvariant();
-            var user = await _uow.Users.GetByEmailAsync(normalizedEmail);
+            var tenant = await ResolveLoginTenantAsync(request.Tenant);
+            var user = tenant is null
+                ? null
+                : await _db.Users
+                    .IgnoreQueryFilters()
+                    .FirstOrDefaultAsync(x => x.Email == normalizedEmail &&
+                                              x.CompanyId == tenant.Id);
             if (user == null)
             {
                 _logger?.LogWarning("Login failed for {Email}: user not found", normalizedEmail);
-                throw new CustomException(new Onion.Common.Models.Error { Code = "INVALID_CREDENTIALS", Message = "Invalid email or password", Language = "EN" });
+                throw InvalidLoginCredentials();
             }
 
             if (!user.Active || user.IsDeleted)
             {
                 _logger?.LogWarning("Login rejected for inactive user {Email} (Id: {UserId})", normalizedEmail, user.Id);
-                throw new CustomException(new Onion.Common.Models.Error
-                {
-                    Code = "ACCOUNT_SUSPENDED",
-                    Message = "Su cuenta se encuentra suspendida o deshabilitada. Comuníquese con la administración de CuadreEnv.",
-                    Language = "ES"
-                });
+                throw InvalidLoginCredentials();
             }
 
             // Diagnostic logging: record hash metadata to help debug verification failures (no raw password logged)
@@ -253,16 +256,13 @@ namespace Onion.BussinesLogic.Services.Concrete
             if (!verified)
             {
                 _logger?.LogWarning("Login failed for {Email}: invalid password", normalizedEmail);
-                throw new CustomException(new Onion.Common.Models.Error { Code = "INVALID_CREDENTIALS", Message = "Invalid email or password", Language = "EN" });
+                throw InvalidLoginCredentials();
             }
 
             var previousAmbientCompanyId = Onion.DataAccess.Tenant.AmbientTenantProvider.CurrentCompanyId;
             try
             {
-                if (user.CompanyId is > 0)
-                {
-                    Onion.DataAccess.Tenant.AmbientTenantProvider.CurrentCompanyId = user.CompanyId;
-                }
+                Onion.DataAccess.Tenant.AmbientTenantProvider.CurrentCompanyId = tenant!.Id;
 
                 user.LastLoginIp = GetClientIp();
                 user.LastLoginAt = DateTime.UtcNow;
@@ -277,11 +277,36 @@ namespace Onion.BussinesLogic.Services.Concrete
                 var (access, refresh) = await LoginWithTokensAsync(user, request.DeviceId, modules);
                 return new TokenResponseDto(access, refresh, ToUserResponse(user, modules));
             }
+
             finally
             {
                 Onion.DataAccess.Tenant.AmbientTenantProvider.CurrentCompanyId = previousAmbientCompanyId;
             }
         }
+
+        private async Task<Onion.Domain.Company?> ResolveLoginTenantAsync(string tenantIdentifier)
+        {
+            var identifier = tenantIdentifier.Trim();
+            if (int.TryParse(identifier, out var tenantId) && tenantId > 0)
+            {
+                return await _db.Companies.IgnoreQueryFilters().AsNoTracking()
+                    .FirstOrDefaultAsync(c => c.Id == tenantId && c.Active && !c.IsDeleted);
+            }
+
+            var normalized = identifier.ToLowerInvariant();
+            return await _db.Companies.IgnoreQueryFilters().AsNoTracking()
+                .FirstOrDefaultAsync(c => c.Active && !c.IsDeleted &&
+                    (c.Name.ToLower() == normalized ||
+                     (c.Rnc != null && c.Rnc.ToLower() == normalized)));
+        }
+
+        private static CustomException InvalidLoginCredentials() =>
+            new(new Onion.Common.Models.Error
+            {
+                Code = "INVALID_CREDENTIALS",
+                Message = "Invalid tenant, email or password.",
+                Language = "EN"
+            });
 
         private string GetClientIp()
         {
@@ -699,6 +724,7 @@ namespace Onion.BussinesLogic.Services.Concrete
                 new(System.Security.Claims.ClaimTypes.NameIdentifier, user.Id.ToString()),
                 new("sub", user.Id.ToString()),
                 new("userId", user.Id.ToString()),
+                new("user_id", user.Id.ToString()),
                 new(System.Security.Claims.ClaimTypes.Email, user.Email ?? string.Empty),
                 new(System.Security.Claims.ClaimTypes.Role, user.Role ?? "Employee"),
                 new("role", user.Role ?? "Employee"),
@@ -708,6 +734,7 @@ namespace Onion.BussinesLogic.Services.Concrete
 
             if (user.CompanyId is > 0)
             {
+                claims.Add(new System.Security.Claims.Claim("tenant_id", user.CompanyId.Value.ToString()));
                 claims.Add(new System.Security.Claims.Claim("companyId", user.CompanyId.Value.ToString()));
                 claims.Add(new System.Security.Claims.Claim("CompanyId", user.CompanyId.Value.ToString()));
                 claims.Add(new System.Security.Claims.Claim("company_id", user.CompanyId.Value.ToString()));

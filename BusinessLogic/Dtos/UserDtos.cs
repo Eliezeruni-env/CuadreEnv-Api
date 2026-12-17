@@ -4,7 +4,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace Onion.BussinesLogic.Dtos
 {
-    public record UserListDto(int Id, string FullName, string FirstName, string LastName, string Email, string UserName, string Role, int? CompanyId, string? CompanyName, bool Active, DateTime? LastLoginAt, bool IsSuperUser, string? Address = null, string? City = null, string? Country = null, string? OperatingLocation = null, string? IpAddress = null, decimal? Latitude = null, decimal? Longitude = null, string? LastLoginIp = null, IReadOnlyList<string>? AllowedModules = null);
+    public record UserListDto(int Id, string FullName, string FirstName, string LastName, string Email, string UserName, string Role, int? CompanyId, string? CompanyName, bool Active, string Status, DateTime? LastLoginAt, bool IsSuperUser, string? Address = null, string? City = null, string? Country = null, string? OperatingLocation = null, string? IpAddress = null, decimal? Latitude = null, decimal? Longitude = null, string? LastLoginIp = null, IReadOnlyList<string>? AllowedModules = null);
     public record UserPermissionsDto(bool CanAccessMobilePOS, bool CanOpenCashDrawer, bool CanConfigureFiscalReceipt, bool CanChangeThemeAndLanguage);
 
     public class UserDetailDto

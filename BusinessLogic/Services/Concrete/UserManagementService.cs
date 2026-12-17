@@ -37,7 +37,7 @@ namespace Onion.BussinesLogic.Services.Concrete
             _logger = logger;
         }
 
-        public async Task<PagedResult<UserListDto>> GetPagedAsync(int pageNumber, int pageSize, string? q, string? role, bool? active, int? companyId)
+        public async Task<PagedResult<UserListDto>> GetPagedAsync(int pageNumber, int pageSize, string? q, string? role, bool? active, int? companyId, string? status = null)
         {
             if (!_currentUserService.IsGlobalAdministrator)
             {
@@ -46,11 +46,28 @@ namespace Onion.BussinesLogic.Services.Concrete
                     throw new InvalidOperationException("Tenant company id is required.");
             }
 
-            var qset = _db.Users.AsQueryable();
+            var qset = _db.Users.IgnoreQueryFilters().AsQueryable();
+            if (!_currentUserService.IsGlobalAdministrator)
+            {
+                var tenantId = RequireTenantId();
+                qset = qset.Where(u => u.CompanyId == tenantId);
+            }
             if (!string.IsNullOrWhiteSpace(q)) qset = qset.Where(u => (u.FirstName + " " + u.LastName).Contains(q) || u.Email.Contains(q));
             if (!string.IsNullOrWhiteSpace(role)) qset = qset.Where(u => u.Role == role);
-            if (active.HasValue) qset = qset.Where(u => u.Active == active.Value);
+            if (active == true) qset = qset.Where(u => u.Active && !u.IsDeleted);
+            if (active == false) qset = qset.Where(u => !u.Active && !u.IsDeleted);
             if (companyId.HasValue) qset = qset.Where(u => u.CompanyId == companyId.Value);
+            if (!string.IsNullOrWhiteSpace(status))
+            {
+                var normalizedStatus = status.Trim().ToLowerInvariant();
+                qset = normalizedStatus switch
+                {
+                    "active" => qset.Where(u => u.Active && !u.IsDeleted),
+                    "inactive" => qset.Where(u => !u.Active && !u.IsDeleted),
+                    "deleted" => qset.Where(u => u.IsDeleted),
+                    _ => qset.Where(_ => false)
+                };
+            }
             var dtoQuery = qset.Select(u => new
             {
                 u.Id,
@@ -63,6 +80,8 @@ namespace Onion.BussinesLogic.Services.Concrete
                 u.CompanyId,
                 CompanyName = (string?)null,
                 u.Active,
+                u.IsDeleted,
+                Status = u.IsDeleted ? "deleted" : u.Active ? "active" : "inactive",
                 u.LastLoginAt,
                 u.IsSuperUser,
                 u.Address,
@@ -91,6 +110,7 @@ namespace Onion.BussinesLogic.Services.Concrete
                     u.CompanyId,
                     u.CompanyName,
                     u.Active,
+                    u.Status,
                     u.LastLoginAt,
                     u.IsSuperUser,
                     u.Address,
@@ -125,15 +145,8 @@ namespace Onion.BussinesLogic.Services.Concrete
 
         public async Task<UserDetailDto?> GetByIdAsync(int id)
         {
-            var u = await _userRepo.GetByIdAsync(id);
+            var u = await GetUserInTenantAsync(id);
             if (u == null) return null;
-            if (!_currentUserService.IsGlobalAdministrator && _currentUserService.CompanyId.HasValue)
-            {
-                var cid = _currentUserService.CompanyId.Value;
-                var belongs = u.CompanyId == cid || await _db.UserCompanies.AnyAsync(uc => uc.UserId == u.Id && uc.CompanyId == cid);
-                if (!belongs && u.CompanyId.HasValue && u.CompanyId.Value > 0)
-                    return null;
-            }
             return new UserDetailDto
             {
                 Id = u.Id,
@@ -180,8 +193,6 @@ namespace Onion.BussinesLogic.Services.Concrete
 
             var normalizedEmail = req.Email.Trim().ToLowerInvariant();
             var userName = string.IsNullOrWhiteSpace(req.UserName) ? normalizedEmail : req.UserName.Trim();
-            if ((await _userRepo.FindAsync(u => u.Email == normalizedEmail)).Any()) throw new InvalidOperationException("Email already in use");
-            if ((await _userRepo.FindAsync(u => u.UserName == userName)).Any()) throw new InvalidOperationException("UserName already in use");
 
             // Tenant users always inherit the authenticated tenant. The request cannot
             // move a user to another company; only global administrators may select it.
@@ -191,6 +202,13 @@ namespace Onion.BussinesLogic.Services.Concrete
 
             if (!companyId.HasValue && !_currentUserService.IsGlobalAdministrator)
                 throw new InvalidOperationException("Tenant company id is required.");
+
+            var duplicateUsers = _db.Users.IgnoreQueryFilters().AsNoTracking()
+                .Where(u => u.Email == normalizedEmail || u.UserName == userName);
+            if (companyId.HasValue)
+                duplicateUsers = duplicateUsers.Where(u => u.CompanyId == companyId.Value);
+            if (await duplicateUsers.AnyAsync(cancellationToken))
+                throw new InvalidOperationException("Email or UserName already in use");
 
             if (companyId.HasValue)
             {
@@ -316,7 +334,7 @@ namespace Onion.BussinesLogic.Services.Concrete
 
         public async Task UpdateAsync(int id, UpdateUserRequest req, string performedByUserId)
         {
-            var u = await _userRepo.GetByIdAsync(id);
+            var u = await GetUserInTenantAsync(id);
             if (u == null) throw new InvalidOperationException("User not found");
             var isCurrentAdmin = _currentUserService.IsGlobalAdministrator ||
                 string.Equals(_currentUserService.UserRole, "Admin", StringComparison.OrdinalIgnoreCase) ||
@@ -355,8 +373,7 @@ namespace Onion.BussinesLogic.Services.Concrete
             if (!_currentUserService.IsGlobalAdministrator && _currentUserService.CompanyId.HasValue)
             {
                 var cid = _currentUserService.CompanyId.Value;
-                var belongs = u.CompanyId == cid || await _db.UserCompanies.AnyAsync(uc => uc.UserId == u.Id && uc.CompanyId == cid);
-                if (!belongs && u.CompanyId.HasValue && u.CompanyId.Value > 0)
+                if (u.CompanyId != cid)
                     throw new InvalidOperationException("User not found");
             }
             if (_currentUserService.IsGlobalAdministrator && req.CompanyId.HasValue && req.CompanyId != u.CompanyId)
@@ -383,7 +400,7 @@ namespace Onion.BussinesLogic.Services.Concrete
 
         public async Task ToggleActiveAsync(int id, bool active, string performedByUserId)
         {
-            var u = await _userRepo.GetByIdAsync(id);
+            var u = await GetUserInTenantAsync(id);
             if (u == null) throw new InvalidOperationException("User not found");
             if (!_currentUserService.IsGlobalAdministrator && u.CompanyId != _currentUserService.CompanyId)
                 throw new InvalidOperationException("User not found");
@@ -400,7 +417,7 @@ namespace Onion.BussinesLogic.Services.Concrete
         // Interface expects ResetPasswordAsync with string performedByUserId and returning string result; implement both overloads for compatibility
         public async Task<string> ResetPasswordAsync(int id, ResetPasswordRequest req, string performedByUserId)
         {
-            var u = await _userRepo.GetByIdAsync(id);
+            var u = await GetUserInTenantAsync(id);
             if (u == null) throw new InvalidOperationException("User not found");
             if (!_currentUserService.IsGlobalAdministrator && u.CompanyId != _currentUserService.CompanyId)
                 throw new InvalidOperationException("User not found");
@@ -435,7 +452,7 @@ namespace Onion.BussinesLogic.Services.Concrete
 
         public async Task DeleteAsync(int id, string performedByUserId)
         {
-            var u = await _userRepo.GetByIdAsync(id);
+            var u = await GetUserInTenantAsync(id);
             if (u == null) throw new InvalidOperationException("User not found");
             if (!_currentUserService.IsGlobalAdministrator && u.CompanyId != _currentUserService.CompanyId)
                 throw new InvalidOperationException("User not found");
@@ -453,17 +470,31 @@ namespace Onion.BussinesLogic.Services.Concrete
         public async Task<bool> ExistsEmailAsync(string email, int? excludeId = null)
         {
             var normalized = email.Trim().ToLowerInvariant();
-            var found = await _userRepo.FindAsync(u => u.Email.ToLower() == normalized &&
+            var query = _db.Users.IgnoreQueryFilters().Where(u => u.Email.ToLower() == normalized &&
                 (!excludeId.HasValue || u.Id != excludeId.Value));
-            return found.Any();
+            if (!_currentUserService.IsGlobalAdministrator) query = query.Where(u => u.CompanyId == RequireTenantId());
+            return await query.AnyAsync();
         }
 
         public async Task<bool> ExistsUserNameAsync(string userName, int? excludeId = null)
         {
             var normalized = userName.Trim().ToLowerInvariant();
-            var found = await _userRepo.FindAsync(u => u.UserName.ToLower() == normalized &&
+            var query = _db.Users.IgnoreQueryFilters().Where(u => u.UserName.ToLower() == normalized &&
                 (!excludeId.HasValue || u.Id != excludeId.Value));
-            return found.Any();
+            if (!_currentUserService.IsGlobalAdministrator) query = query.Where(u => u.CompanyId == RequireTenantId());
+            return await query.AnyAsync();
+        }
+
+        private int RequireTenantId() => _currentUserService.CompanyId is > 0
+            ? _currentUserService.CompanyId.Value
+            : throw new InvalidOperationException("Tenant company id is required.");
+
+        private Task<User?> GetUserInTenantAsync(int id)
+        {
+            var query = _db.Users.IgnoreQueryFilters().Where(u => u.Id == id && !u.IsDeleted);
+            if (!_currentUserService.IsGlobalAdministrator)
+                query = query.Where(u => u.CompanyId == RequireTenantId());
+            return query.FirstOrDefaultAsync();
         }
 
         private string GenerateTemporaryPassword()

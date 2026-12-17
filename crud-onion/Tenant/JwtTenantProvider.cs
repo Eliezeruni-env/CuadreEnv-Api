@@ -15,6 +15,13 @@ namespace Onion.DataAccess.Tenant
             {
                 var ctx = _httpContextAccessor.HttpContext;
                 if (ctx == null) return null;
+                var claim = ctx.User.FindFirst("tenant_id")?.Value
+                    ?? ctx.User.FindFirst("company_id")?.Value
+                    ?? ctx.User.FindFirst("companyId")?.Value
+                    ?? ctx.User.FindFirst("CompanyId")?.Value;
+                if (int.TryParse(claim, out var claimId) && claimId > 0)
+                    return claimId;
+
                 if (ctx.Items.TryGetValue("TenantCompanyId", out var resolved) &&
                     int.TryParse(resolved?.ToString(), out var resolvedId) && resolvedId > 0)
                     return resolvedId;
@@ -23,12 +30,6 @@ namespace Onion.DataAccess.Tenant
                     ?? ctx.Request.Headers["x-company-id"].FirstOrDefault();
                 if (int.TryParse(header, out var headerId) && headerId > 0)
                     return headerId;
-
-                var claim = ctx.User.FindFirst("company_id")?.Value
-                    ?? ctx.User.FindFirst("companyId")?.Value
-                    ?? ctx.User.FindFirst("CompanyId")?.Value;
-                if (int.TryParse(claim, out var claimId) && claimId > 0)
-                    return claimId;
 
                 return null;
             }

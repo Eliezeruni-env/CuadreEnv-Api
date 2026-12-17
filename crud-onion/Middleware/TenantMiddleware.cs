@@ -53,7 +53,15 @@ namespace Onion.Controllers.Middleware
                     return;
                 }
 
-                var resolvedCompanyId = requestedCompanyId;
+                var claimCompanyId = ResolveClaimCompanyId(context);
+                var headerCompanyId = ResolveHeaderCompanyId(context);
+                if (claimCompanyId is > 0 && headerCompanyId is > 0 && claimCompanyId != headerCompanyId)
+                {
+                    await WriteForbiddenAsync(context);
+                    return;
+                }
+
+                var resolvedCompanyId = claimCompanyId ?? requestedCompanyId;
                 if (resolvedCompanyId is not > 0)
                 {
                     try
@@ -64,6 +72,7 @@ namespace Onion.Controllers.Middleware
                             .Select(x => x.CompanyId)
                             .FirstOrDefaultAsync(context.RequestAborted);
                     }
+
                     catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
                     {
                         throw;
@@ -133,6 +142,22 @@ namespace Onion.Controllers.Middleware
                 return claimCompanyId;
 
             return null;
+        }
+
+        private static int? ResolveClaimCompanyId(HttpContext context)
+        {
+            var claimValue = context.User.FindFirst("tenant_id")?.Value
+                ?? context.User.FindFirst("company_id")?.Value
+                ?? context.User.FindFirst("companyId")?.Value
+                ?? context.User.FindFirst("CompanyId")?.Value;
+            return TryParseCompanyId(claimValue, out var companyId) ? companyId : null;
+        }
+
+        private static int? ResolveHeaderCompanyId(HttpContext context)
+        {
+            var headerValue = context.Request.Headers["X-Company-Id"].FirstOrDefault()
+                ?? context.Request.Headers["x-company-id"].FirstOrDefault();
+            return TryParseCompanyId(headerValue, out var companyId) ? companyId : null;
         }
 
         private static bool TryParseCompanyId(object? value, out int companyId)

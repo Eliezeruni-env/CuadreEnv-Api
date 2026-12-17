@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
 using Onion.BussinesLogic.Services.Abstract;
 using Onion.BussinesLogic.Dtos;
 using Onion.Common.Models;
@@ -9,6 +10,7 @@ namespace Onion.Controllers
     // Use 'users' here so final route becomes '/v1/users'.
     [Route("users")]
     [ApiController]
+    [Authorize(Roles = "Admin")]
     public class UserManagementController : ControllerBase
     {
     private readonly IUserManagementService _svc;
@@ -22,11 +24,11 @@ namespace Onion.Controllers
 
         [HttpGet]
         [Onion.Common.Authorization.AuthorizeExactModule("users")]
-        public async Task<IActionResult> GetAll([FromQuery] int page = 1, [FromQuery] int pageSize = 20, [FromQuery] string? q = null, [FromQuery] string? role = null, [FromQuery] bool? active = null, [FromQuery] int? companyId = null)
+        public async Task<IActionResult> GetAll([FromQuery] int page = 1, [FromQuery] int pageSize = 20, [FromQuery] string? q = null, [FromQuery] string? role = null, [FromQuery] bool? active = null, [FromQuery] int? companyId = null, [FromQuery] string? status = null)
         {
             page = Math.Max(1, page);
             pageSize = Math.Clamp(pageSize, 1, 100);
-            var result = await _svc.GetPagedAsync(page, pageSize, q, role, active, companyId);
+            var result = await _svc.GetPagedAsync(page, pageSize, q, role, active, companyId, status);
             return Ok(new { items = result.Items, total = result.Total, page, pageSize, totalPages = result.TotalPages });
         }
 

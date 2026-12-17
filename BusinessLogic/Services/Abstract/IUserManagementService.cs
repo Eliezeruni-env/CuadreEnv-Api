@@ -6,7 +6,7 @@ namespace Onion.BussinesLogic.Services.Abstract
 {
     public interface IUserManagementService
     {
-        Task<PagedResult<UserListDto>> GetPagedAsync(int pageNumber, int pageSize, string? q, string? role, bool? active, int? companyId);
+        Task<PagedResult<UserListDto>> GetPagedAsync(int pageNumber, int pageSize, string? q, string? role, bool? active, int? companyId, string? status = null);
         Task<UserDetailDto?> GetByIdAsync(int id);
         Task<UserDetailDto> CreateAsync(CreateUserRequest req, string performedByUserId, CancellationToken cancellationToken = default);
         Task UpdateAsync(int id, UpdateUserRequest req, string performedByUserId);
