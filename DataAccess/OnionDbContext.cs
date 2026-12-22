@@ -838,6 +838,28 @@ namespace Onion.DataAccess
             modelBuilder.Entity<Onion.Domain.Invitations.Invitation>()
                 .HasQueryFilter(e => EF.Property<int>(e, "CompanyId") == this.TenantCompanyIdForQuery);
 
+            // Enforce strict global tenant isolation on all remaining tenant-owned entities
+            modelBuilder.Entity<Onion.Domain.Purchases.PurchaseOrderReceipt>()
+                .HasQueryFilter(e => this.IsGlobalTenantAccess || EF.Property<int>(e, "CompanyId") == this.TenantCompanyIdForQuery);
+
+            modelBuilder.Entity<Onion.Domain.ManageRequests.ManageRequest>()
+                .HasQueryFilter(e => this.IsGlobalTenantAccess || EF.Property<int>(e, "CompanyId") == this.TenantCompanyIdForQuery);
+
+            modelBuilder.Entity<Onion.Domain.DataExchange.ImportBatch>()
+                .HasQueryFilter(e => this.IsGlobalTenantAccess || EF.Property<int>(e, "CompanyId") == this.TenantCompanyIdForQuery);
+
+            modelBuilder.Entity<Onion.Domain.DataExchange.DataExchangeLog>()
+                .HasQueryFilter(e => this.IsGlobalTenantAccess || EF.Property<int>(e, "CompanyId") == this.TenantCompanyIdForQuery);
+
+            modelBuilder.Entity<Onion.Domain.Distribution.DistributionRoute>()
+                .HasQueryFilter(e => this.IsGlobalTenantAccess || EF.Property<int>(e, "CompanyId") == this.TenantCompanyIdForQuery);
+
+            modelBuilder.Entity<Onion.Domain.Audit.FraudGuardianIncident>()
+                .HasQueryFilter(e => this.IsGlobalTenantAccess || EF.Property<int>(e, "CompanyId") == this.TenantCompanyIdForQuery);
+
+            modelBuilder.Entity<Onion.Domain.Finance.BankReconciliationRecord>()
+                .HasQueryFilter(e => this.IsGlobalTenantAccess || EF.Property<int>(e, "CompanyId") == this.TenantCompanyIdForQuery);
+
             // AccountReceivable relationships
             modelBuilder.Entity<Onion.Domain.Finance.PaymentPlan>()
                 .HasMany(p => p.Installments)
