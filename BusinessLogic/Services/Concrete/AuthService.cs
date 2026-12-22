@@ -31,6 +31,14 @@ namespace Onion.BussinesLogic.Services.Concrete
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly Onion.DataAccess.OnionDbContext _db;
 
+        // Dummy BCrypt hash used to equalize response time when tenant/user does not exist (anti-enumeration).
+        private const string DummyBcryptHash = "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
+        private const int MaxFailedLoginAttempts = 5;
+        private static readonly TimeSpan LoginLockoutDuration = TimeSpan.FromMinutes(15);
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, LoginAttemptState> FailedLoginAttempts = new(StringComparer.OrdinalIgnoreCase);
+
+        private sealed record LoginAttemptState(int Count, DateTime WindowExpiresUtc, DateTime? LockedUntilUtc);
+
         public AuthService(IUnitOfWork uow, IConfiguration config, Microsoft.Extensions.Logging.ILogger<AuthService> logger, IUserService userService, ICompanyService companyService, IHostEnvironment env, IHttpContextAccessor httpContextAccessor, IHttpClientFactory httpClientFactory, Onion.DataAccess.OnionDbContext db)
         {
             _uow = uow ?? throw new ArgumentNullException(nameof(uow));
@@ -195,6 +203,21 @@ namespace Onion.BussinesLogic.Services.Concrete
                 throw InvalidLoginCredentials();
 
             var normalizedEmail = request.Email.Trim().ToLowerInvariant();
+            var normalizedTenantKey = request.Tenant.Trim().ToLowerInvariant().Replace("-", string.Empty).Replace(" ", string.Empty);
+            var lockoutKey = $"{normalizedTenantKey}:{normalizedEmail}";
+            var nowUtc = DateTime.UtcNow;
+
+            if (IsLoginLockedOut(lockoutKey, nowUtc))
+            {
+                _logger?.LogWarning("Login blocked by temporary lockout for {Email} in tenant {Tenant}", normalizedEmail, normalizedTenantKey);
+                throw new CustomException(new Onion.Common.Models.Error
+                {
+                    Code = "TOO_MANY_LOGIN_ATTEMPTS",
+                    Message = "Demasiados intentos fallidos. Intenta nuevamente en unos minutos.",
+                    Language = "ES"
+                });
+            }
+
             var tenant = await ResolveLoginTenantAsync(request.Tenant);
             var user = tenant is null
                 ? null
@@ -202,15 +225,12 @@ namespace Onion.BussinesLogic.Services.Concrete
                     .IgnoreQueryFilters()
                     .FirstOrDefaultAsync(x => x.Email == normalizedEmail &&
                                               x.CompanyId == tenant.Id);
-            if (user == null)
+            if (user == null || !user.Active || user.IsDeleted)
             {
-                _logger?.LogWarning("Login failed for {Email}: user not found", normalizedEmail);
-                throw InvalidLoginCredentials();
-            }
-
-            if (!user.Active || user.IsDeleted)
-            {
-                _logger?.LogWarning("Login rejected for inactive user {Email} (Id: {UserId})", normalizedEmail, user.Id);
+                // Run dummy BCrypt verification to avoid timing-based tenant/email enumeration.
+                try { _ = BCrypt.Net.BCrypt.Verify(request.Password, DummyBcryptHash); } catch { }
+                RegisterFailedLoginAttempt(lockoutKey, nowUtc);
+                _logger?.LogWarning("Login failed for {Email}: user/tenant invalid or inactive", normalizedEmail);
                 throw InvalidLoginCredentials();
             }
 
@@ -225,6 +245,7 @@ namespace Onion.BussinesLogic.Services.Concrete
 
             // Verify password: detect format explicitly (bcrypt preferred), then fallback to legacy SHA256 hex
             var verified = false;
+            var isLegacySha256 = false;
             var stored = user.PasswordHash ?? string.Empty;
             if (!string.IsNullOrWhiteSpace(stored))
             {
@@ -246,30 +267,56 @@ namespace Onion.BussinesLogic.Services.Concrete
                     var hash = sha.ComputeHash(pwdBytes);
                     var hex = BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
                     if (string.Equals(stored, hex, StringComparison.OrdinalIgnoreCase))
+                    {
                         verified = true;
+                        isLegacySha256 = true;
+                    }
                 }
                 // Plain-text password hashes and shared fallback passwords are intentionally not accepted.
-                // Legacy SHA-256 hashes can still authenticate and must be rehashed by the password flow.
             }
 
             // If password verification failed, reject credentials
             if (!verified)
             {
+                RegisterFailedLoginAttempt(lockoutKey, nowUtc);
                 _logger?.LogWarning("Login failed for {Email}: invalid password", normalizedEmail);
                 throw InvalidLoginCredentials();
             }
+
+            // Enforce active membership in the requested tenant BEFORE updating login metadata or issuing tokens.
+            // Return the same generic error so missing membership cannot be used as a credential oracle.
+            var hasActiveTenantMembership = user.IsSuperUser || await _db.UserCompanies
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .AnyAsync(x => x.UserId == user.Id &&
+                               x.CompanyId == tenant!.Id &&
+                               x.Active &&
+                               !x.IsDeleted);
+            if (!hasActiveTenantMembership)
+            {
+                RegisterFailedLoginAttempt(lockoutKey, nowUtc);
+                _logger?.LogWarning("Login rejected for {Email} (Id: {UserId}): no active membership in tenant {TenantId}", normalizedEmail, user.Id, tenant!.Id);
+                throw InvalidLoginCredentials();
+            }
+
+            FailedLoginAttempts.TryRemove(lockoutKey, out _);
 
             var previousAmbientCompanyId = Onion.DataAccess.Tenant.AmbientTenantProvider.CurrentCompanyId;
             try
             {
                 Onion.DataAccess.Tenant.AmbientTenantProvider.CurrentCompanyId = tenant!.Id;
 
+                if (isLegacySha256)
+                {
+                    user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password);
+                }
+
                 user.LastLoginIp = GetClientIp();
                 user.LastLoginAt = DateTime.UtcNow;
                 // Login is intentionally unscoped before the JWT exists. Update only
                 // authentication metadata; normal tenant-protected updates remain enforced.
                 _uow.Users.UpdateLoginMetadata(user);
-                await _uow.SaveChangesAsync();
+                await _db.SaveChangesAsync();
 
                 _logger?.LogInformation("User {Email} (Id: {Id}) logged in successfully", normalizedEmail, user.Id);
                 _ = ReportLoginToUsmAsync(user);
@@ -282,6 +329,40 @@ namespace Onion.BussinesLogic.Services.Concrete
             {
                 Onion.DataAccess.Tenant.AmbientTenantProvider.CurrentCompanyId = previousAmbientCompanyId;
             }
+        }
+
+        private static bool IsLoginLockedOut(string key, DateTime nowUtc)
+        {
+            if (!FailedLoginAttempts.TryGetValue(key, out var state))
+                return false;
+
+            if (state.LockedUntilUtc.HasValue && state.LockedUntilUtc.Value > nowUtc)
+                return true;
+
+            if (state.WindowExpiresUtc <= nowUtc)
+                FailedLoginAttempts.TryRemove(key, out _);
+
+            return false;
+        }
+
+        private static void RegisterFailedLoginAttempt(string key, DateTime nowUtc)
+        {
+            FailedLoginAttempts.AddOrUpdate(
+                key,
+                _ => new LoginAttemptState(1, nowUtc.Add(LoginLockoutDuration), null),
+                (_, current) =>
+                {
+                    if (current.WindowExpiresUtc <= nowUtc && (!current.LockedUntilUtc.HasValue || current.LockedUntilUtc.Value <= nowUtc))
+                    {
+                        return new LoginAttemptState(1, nowUtc.Add(LoginLockoutDuration), null);
+                    }
+
+                    var nextCount = current.Count + 1;
+                    DateTime? lockedUntil = nextCount >= MaxFailedLoginAttempts
+                        ? nowUtc.Add(LoginLockoutDuration)
+                        : current.LockedUntilUtc;
+                    return new LoginAttemptState(nextCount, nowUtc.Add(LoginLockoutDuration), lockedUntil);
+                });
         }
 
         private async Task<Onion.Domain.Company?> ResolveLoginTenantAsync(string tenantIdentifier)

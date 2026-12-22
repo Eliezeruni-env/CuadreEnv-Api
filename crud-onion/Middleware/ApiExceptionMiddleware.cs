@@ -118,6 +118,8 @@ namespace Onion.Controllers.Middleware
                     status = StatusCodes.Status403Forbidden;
                 else if (cex.Error.Code is "CASH_REGISTER_CHANGED" or "CONCURRENCY_CONFLICT")
                     status = StatusCodes.Status409Conflict;
+                else if (cex.Error.Code == "TOO_MANY_LOGIN_ATTEMPTS")
+                    status = StatusCodes.Status429TooManyRequests;
                 else
                     status = StatusCodes.Status400BadRequest;
 
