@@ -289,15 +289,20 @@ namespace Onion.BussinesLogic.Services.Concrete
             var identifier = tenantIdentifier.Trim();
             if (int.TryParse(identifier, out var tenantId) && tenantId > 0)
             {
-                return await _db.Companies.IgnoreQueryFilters().AsNoTracking()
+                var byId = await _db.Companies.IgnoreQueryFilters().AsNoTracking()
                     .FirstOrDefaultAsync(c => c.Id == tenantId && c.Active && !c.IsDeleted);
+                if (byId is not null)
+                    return byId;
             }
 
             var normalized = identifier.ToLowerInvariant();
+            var normalizedRnc = normalized.Replace("-", string.Empty).Replace(" ", string.Empty);
             return await _db.Companies.IgnoreQueryFilters().AsNoTracking()
                 .FirstOrDefaultAsync(c => c.Active && !c.IsDeleted &&
                     (c.Name.ToLower() == normalized ||
-                     (c.Rnc != null && c.Rnc.ToLower() == normalized)));
+                     (c.Rnc != null &&
+                      (c.Rnc.ToLower() == normalized ||
+                       c.Rnc.Replace("-", "").Replace(" ", "").ToLower() == normalizedRnc))));
         }
 
         private static CustomException InvalidLoginCredentials() =>
